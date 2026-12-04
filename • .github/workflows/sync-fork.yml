@@ -1,0 +1,38 @@
+name: Sync Fork (TonyBinheWu/sunnypilot)
+
+on:
+  schedule:
+    # 每 2 小時執行一次（UTC 偶數整點：00:00, 02:00, 04:00...）
+    - cron: '0 */2 * * *'
+  workflow_dispatch: # 允許在網頁上手動點擊立刻測試
+
+permissions:
+  contents: write # 賦予 Action 寫入倉庫的權限
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0 # 抓取完整歷史紀錄，確保合併順利
+
+      - name: Sync with upstream
+        run: |
+          # 設定 Git 執行者資訊
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@https://github.com"
+
+          # 加入原作者倉庫網址
+          git remote add upstream https://github.com
+
+          # 抓取原作者 master 分支最新進度
+          git fetch upstream master
+          git checkout master
+
+          # 合併進度（若您沒有修改過程式碼，僅純同步，此指令最安全）
+          git merge upstream/master --ff-only
+
+          # 推送到您的倉庫
+          git push origin master
