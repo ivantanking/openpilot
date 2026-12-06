@@ -91,6 +91,7 @@ jobs:
           | **eGPU 背景自動恢復** | `openpilot/selfdrive/modeld/egpu_recovery.py` | 將 `RuntimeError: AMD failed with 1` 納入 `retryable()` 可重試清單，並針對 Comma 4（總記憶體 3.52 GB）將背景恢復記憶體門檻由 `2.07 GB` 下調至 **`1050 MB`**（`model_size + 300 MB`），避免單次 USB 傳輸瞬斷直接永久退回內建模型。 |
           | **姿態與視覺丟幀容錯** | `openpilot/selfdrive/modeld/fill_model_msg.py` | 將 `vipc_dropped_frames` 容錯門檻由 `< 1` 放寬至 **`< 3`**，減少瞬間排程抖動造成的誤判退出。 |
           | **駕駛監控（DM）超時放寬** | `openpilot/selfdrive/monitoring/policy.py` | 調整視覺監控告警超時為 **`580s / 590s / 600s`**，減少長途行駛誤報干擾。 |
+          | **遠端控制與即時監看** | `custom_remote/cam_stream.py`<br>`custom_remote/install_services.sh` | 整合 Tailscale 內網穿透與三鏡頭網頁串流（支援夜視增亮、高畫質截圖、電瓶電壓、自動休眠與遠端重啟/關機）。 |
 
           ---
 
@@ -102,6 +103,22 @@ jobs:
             `installer.comma.ai/ivantanking/my-carrot`
           * **上游版本與完整中文說明：**
             本專案每 2 小時自動同步 `TonyBinheWu/sunnypilot` (`carrot-wip`) 的繁體中文介面、CarrotAssist、FormosaLink、台灣離線地圖與道路辨識功能。
+
+          ---
+
+          ## 遠端控制與一鍵恢復指南
+
+          ### 1. 日常遠端操作（需開啟手機/電腦 Tailscale App）
+          * **即時三鏡頭監看、夜視增亮、截圖與電瓶電壓：** `http://100.71.246.5:8088`
+          * **CarrotPilot 網頁調參設定：** `http://100.71.246.5:7000`
+          * **歷史行車影片回放與下載（Fleet Manager）：** `http://100.71.246.5:8082`
+          * **SSH 遠端終端機連線：** `ssh comma@100.71.246.5`
+
+          ### 2. 未來刷機或重裝系統後的「一鍵恢復指令」
+          只要重新安裝並拉下 `my-carrot` 分支後，在終端機執行這一行即可全自動下載、部署並啟動所有背景服務：
+          ```bash
+          bash /data/openpilot/custom_remote/install_services.sh
+          ```
 
           ---
 
