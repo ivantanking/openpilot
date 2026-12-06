@@ -65,16 +65,19 @@ def to_jpg(buf, lv="2", full=False):
     return o.getvalue()
 HTML = '''<!DOCTYPE html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>C4</title>
 <style>body{margin:0;background:#000;color:#fff;font-family:sans-serif;display:flex;flex-direction:column;height:100vh}.bar{display:flex;flex-wrap:wrap;justify-content:center;align-items:center;gap:6px;padding:8px;background:#111}button{background:#2c2c2e;color:#fff;border:0;padding:7px 10px;border-radius:8px;font-size:13px}button.a{background:#0a84ff}button.g{background:#30d158;color:#000}button.s{background:#ff9f0a;color:#000}#bat{padding:6px 10px;font-size:13px;font-weight:bold}.v{flex:1;display:flex;justify-content:center;align-items:center;overflow:hidden}img{max-width:100%;max-height:100%}</style></head>
-<body><div class="bar"><button id="road" class="a" onclick="sw('road')">標準</button><button id="wide" onclick="sw('wide')">廣角</button><button id="driver" onclick="sw('driver')">車內</button><button class="s" onclick="snap()">📸 截圖</button><span id="bat">🔋 --V</span></div>
+<body><div class="bar"><button id="road" class="a" onclick="sw('road')">標準</button><button id="wide" onclick="sw('wide')">廣角</button><button id="driver" onclick="sw('driver')">車內</button><button class="s" onclick="snap()">📸 截圖</button><span id="bat">🔋 --V</span><button style="background:#636366" onclick="pw('reboot')">🔄 重啟</button><button style="background:#ff453a" onclick="pw('poweroff')">⏻ 關機</button></div>
 <div class="bar"><button id="g0" onclick="sg('0')">正常</button><button id="g1" onclick="sg('1')">1.35x</button><button id="g2" class="g" onclick="sg('2')">1.65x</button><button id="g3" onclick="sg('3')">2.0x</button></div>
 <div class="v"><img id="cam" src="/stream.mjpg?cam=road&gain=2"/></div>
-<script>let c='road',g='2';function up(){const i=document.getElementById('cam');i.src='';setTimeout(()=>{i.src='/stream.mjpg?cam='+c+'&gain='+g+'&t='+Date.now()},150)}function sw(t){c=t;['road','wide','driver'].forEach(k=>document.getElementById(k).className=(k===t?'a':''));up()}function sg(l){g=l;['0','1','2','3'].forEach(k=>document.getElementById('g'+k).className=(k===l?'g':''));up()}function snap(){const a=document.createElement('a');a.href='/snap.jpg?cam='+c+'&gain='+g+'&t='+Date.now();a.download='C4_'+c+'_'+Date.now()+'.jpg';document.body.appendChild(a);a.click();a.remove()}setInterval(()=>{fetch('/v').then(r=>r.json()).then(d=>{const b=document.getElementById('bat');if(d.v>1){b.innerText='🔋 '+d.v.toFixed(2)+'V';b.style.color=d.v>=12.2?'#30d158':(d.v>=11.9?'#ff9f0a':'#ff453a')}})},3000)</script></body></html>'''
+<script>let c='road',g='2';function up(){const i=document.getElementById('cam');i.src='';setTimeout(()=>{i.src='/stream.mjpg?cam='+c+'&gain='+g+'&t='+Date.now()},150)}function sw(t){c=t;['road','wide','driver'].forEach(k=>document.getElementById(k).className=(k===t?'a':''));up()}function sg(l){g=l;['0','1','2','3'].forEach(k=>document.getElementById('g'+k).className=(k===l?'g':''));up()}function snap(){const a=document.createElement('a');a.href='/snap.jpg?cam='+c+'&gain='+g+'&t='+Date.now();a.download='C4_'+c+'_'+Date.now()+'.jpg';document.body.appendChild(a);a.click();a.remove()}setInterval(()=>{fetch('/v').then(r=>r.json()).then(d=>{const b=document.getElementById('bat');if(d.v>1){b.innerText='🔋 '+d.v.toFixed(2)+'V';b.style.color=d.v>=12.2?'#30d158':(d.v>=11.9?'#ff9f0a':'#ff453a')}})},3000)function pw(m){if(confirm(m==='reboot'?'確定要重新啟動 Comma 4 嗎？':'確定要徹底關機嗎？（關機後需重新通電才能開機）')){fetch('/'+m);alert('指令已送出！')}}</script></body></html>'''
 class H(BaseHTTPRequestHandler):
     def log_message(self, *a): pass
     def do_GET(self):
         p = urllib.parse.urlparse(self.path)
         if p.path == "/":
             self.send_response(200); self.send_header("Content-type", "text/html; charset=utf-8"); self.end_headers(); self.wfile.write(HTML.encode())
+        elif p.path in ("/reboot", "/poweroff"):
+            self.send_response(200); self.end_headers()
+            subprocess.Popen(["sudo", p.path[1:]])
         elif p.path == "/v":
             self.send_response(200); self.send_header("Content-type", "application/json"); self.end_headers(); self.wfile.write(f'{{"v":{latest_v}}}'.encode())
         elif p.path in ("/stream.mjpg", "/snap.jpg"):
