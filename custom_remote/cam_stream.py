@@ -1,0 +1,108 @@
+import sys, time, subprocess, io, threading, urllib.parse
+import numpy as np
+from PIL import Image
+from http.server import BaseHTTPRequestHandler, HTTPServer
+from socketserver import ThreadingMixIn
+sys.path.insert(0, "/data/openpilot")
+from msgq.visionipc import VisionIpcClient, VisionStreamType
+STREAMS = {"road": VisionStreamType.VISION_STREAM_ROAD, "wide": VisionStreamType.VISION_STREAM_WIDE_ROAD, "driver": VisionStreamType.VISION_STREAM_DRIVER}
+def make_lut(g, k): return np.array([min(255, int(((i / 255.0) ** g) * 255 * k)) for i in range(256)], dtype=np.uint8)
+LUTS = {"0": make_lut(0.80, 1.05), "1": make_lut(0.65, 1.35), "2": make_lut(0.55, 1.65), "3": make_lut(0.45, 2.00)}
+lock = threading.Lock()
+active_clients, spawned_proc, sleep_timer, latest_v = 0, None, None, 0.0
+class ThreadedHTTPServer(ThreadingMixIn, HTTPServer): daemon_threads = True
+def v_loop():
+    global latest_v
+    try:
+        import cereal.messaging as messaging
+        sm = messaging.SubMaster(["peripheralState"])
+        while True:
+            sm.update(1000)
+            if sm.updated["peripheralState"]:
+                v = sm["peripheralState"].voltage / 1000.0
+                if v > 1.0: latest_v = v
+            time.sleep(2.0)
+    except Exception: pass
+def sleep_cam():
+    global spawned_proc
+    with lock:
+        if active_clients == 0 and spawned_proc is not None:
+            try: spawned_proc.terminate(); spawned_proc.wait(timeout=3)
+            except Exception: pass
+            subprocess.run(["pkill", "-f", "camerad"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            spawned_proc = None
+
+def on_conn():
+    global active_clients, spawned_proc, sleep_timer
+    with lock:
+        active_clients += 1
+        if sleep_timer: sleep_timer.cancel(); sleep_timer = None
+        if subprocess.run(["pgrep", "-f", "camerad"], stdout=subprocess.PIPE).returncode != 0:
+            spawned_proc = subprocess.Popen(["/data/openpilot/openpilot/system/camerad/camerad"], cwd="/data/openpilot/openpilot", stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            return True
+    return False
+def on_disc():
+    global active_clients, sleep_timer
+    with lock:
+        active_clients = max(0, active_clients - 1)
+        if active_clients == 0 and spawned_proc is not None:
+            if sleep_timer: sleep_timer.cancel()
+            sleep_timer = threading.Timer(10.0, sleep_cam); sleep_timer.start()
+
+def to_jpg(buf, lv="2", full=False):
+    w, h, s = buf.width, buf.height, buf.stride
+    d = np.frombuffer(buf.data, dtype=np.uint8)
+    if len(d) >= h * s * 3: rgb = d[:h * s * 3].reshape((h, s, 3))[:, :w, :]
+    else:
+        y = d[:h * s].reshape((h, s))[:, :w].astype(np.float32)
+        uv = d[h * s:h * s + (h // 2) * s].reshape((h // 2, s))[:, :w]
+        u = np.repeat(np.repeat(uv[:, 0::2], 2, 0), 2, 1).astype(np.float32) - 128.0
+        v = np.repeat(np.repeat(uv[:, 1::2], 2, 0), 2, 1).astype(np.float32) - 128.0
+        rgb = np.dstack((np.clip(y+1.402*v,0,255), np.clip(y-0.344136*u-0.714136*v,0,255), np.clip(y+1.772*u,0,255))).astype(np.uint8)
+    img = Image.fromarray(LUTS.get(lv, LUTS["2"])[rgb], "RGB")
+    if not full: img = img.resize((960, 604), Image.Resampling.BILINEAR)
+    o = io.BytesIO(); img.save(o, format="JPEG", quality=95 if full else 68)
+    return o.getvalue()
+HTML = '''<!DOCTYPE html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>C4</title>
+<style>body{margin:0;background:#000;color:#fff;font-family:sans-serif;display:flex;flex-direction:column;height:100vh}.bar{display:flex;flex-wrap:wrap;justify-content:center;align-items:center;gap:6px;padding:8px;background:#111}button{background:#2c2c2e;color:#fff;border:0;padding:7px 10px;border-radius:8px;font-size:13px}button.a{background:#0a84ff}button.g{background:#30d158;color:#000}button.s{background:#ff9f0a;color:#000}#bat{padding:6px 10px;font-size:13px;font-weight:bold}.v{flex:1;display:flex;justify-content:center;align-items:center;overflow:hidden}img{max-width:100%;max-height:100%}</style></head>
+<body><div class="bar"><button id="road" class="a" onclick="sw('road')">標準</button><button id="wide" onclick="sw('wide')">廣角</button><button id="driver" onclick="sw('driver')">車內</button><button class="s" onclick="snap()">📸 截圖</button><span id="bat">🔋 --V</span></div>
+<div class="bar"><button id="g0" onclick="sg('0')">正常</button><button id="g1" onclick="sg('1')">1.35x</button><button id="g2" class="g" onclick="sg('2')">1.65x</button><button id="g3" onclick="sg('3')">2.0x</button></div>
+<div class="v"><img id="cam" src="/stream.mjpg?cam=road&gain=2"/></div>
+<script>let c='road',g='2';function up(){const i=document.getElementById('cam');i.src='';setTimeout(()=>{i.src='/stream.mjpg?cam='+c+'&gain='+g+'&t='+Date.now()},150)}function sw(t){c=t;['road','wide','driver'].forEach(k=>document.getElementById(k).className=(k===t?'a':''));up()}function sg(l){g=l;['0','1','2','3'].forEach(k=>document.getElementById('g'+k).className=(k===l?'g':''));up()}function snap(){const a=document.createElement('a');a.href='/snap.jpg?cam='+c+'&gain='+g+'&t='+Date.now();a.download='C4_'+c+'_'+Date.now()+'.jpg';document.body.appendChild(a);a.click();a.remove()}setInterval(()=>{fetch('/v').then(r=>r.json()).then(d=>{const b=document.getElementById('bat');if(d.v>1){b.innerText='🔋 '+d.v.toFixed(2)+'V';b.style.color=d.v>=12.2?'#30d158':(d.v>=11.9?'#ff9f0a':'#ff453a')}})},3000)</script></body></html>'''
+class H(BaseHTTPRequestHandler):
+    def log_message(self, *a): pass
+    def do_GET(self):
+        p = urllib.parse.urlparse(self.path)
+        if p.path == "/":
+            self.send_response(200); self.send_header("Content-type", "text/html; charset=utf-8"); self.end_headers(); self.wfile.write(HTML.encode())
+        elif p.path == "/v":
+            self.send_response(200); self.send_header("Content-type", "application/json"); self.end_headers(); self.wfile.write(f'{{"v":{latest_v}}}'.encode())
+        elif p.path in ("/stream.mjpg", "/snap.jpg"):
+            qs = urllib.parse.parse_qs(p.query); cam = qs.get("cam", ["road"])[0]; gain = qs.get("gain", ["2"])[0]; snap = (p.path == "/snap.jpg")
+            js = on_conn()
+            try:
+                if js: time.sleep(2.5)
+                c = VisionIpcClient("camerad", STREAMS.get(cam, VisionStreamType.VISION_STREAM_ROAD), True)
+                for _ in range(25):
+                    if c.connect(False): break
+                    time.sleep(0.4)
+                if not c.is_connected(): self.send_error(503); return
+                if snap:
+                    b = next((c.recv() for _ in range(10) if not time.sleep(0.1)), None)
+                    if not b: self.send_error(504); return
+                    f = to_jpg(b, gain, True)
+                    self.send_response(200); self.send_header("Content-Type", "image/jpeg"); self.send_header("Content-Disposition", f'attachment; filename="C4_{cam}_{int(time.time())}.jpg"'); self.end_headers(); self.wfile.write(f)
+                else:
+                    self.send_response(200); self.send_header("Content-Type", "multipart/x-mixed-replace; boundary=FRAME"); self.end_headers()
+                    while True:
+                        b = c.recv()
+                        if b is None: continue
+                        f = to_jpg(b, gain, False)
+                        self.wfile.write(b"--FRAME\r\nContent-Type: image/jpeg\r\nContent-Length: " + str(len(f)).encode() + b"\r\n\r\n" + f + b"\r\n"); time.sleep(0.25)
+            except Exception: pass
+            finally: on_disc()
+        else: self.send_error(404)
+
+if __name__ == "__main__":
+    threading.Thread(target=v_loop, daemon=True).start()
+    ThreadedHTTPServer(("0.0.0.0", 8088), H).serve_forever()
