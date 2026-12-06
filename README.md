@@ -1,6 +1,6 @@
 # my-carrot (ivantanking/openpilot) ｜繁體中文個人客製分支
 
-- **最近自動同步時間：** 2026-12-06 23:02:43 (台灣時間)
+- **最近自動同步時間：** 2026-12-07 01:04:37 (台灣時間)
 - **目前同步上游版本：** `693dcb526`
 
 本倉庫（`ivantanking/openpilot` · `my-carrot`）基於 TonyBinheWu/sunnypilot (`carrot-wip`) 持續透過 GitHub Actions 每 2 小時自動同步上游更新，並自動套用針對 **Comma 4 (`mici`) + Chestnut eGPU + 2020 Lexus ES300h** 實車驗證的專屬最佳化補丁。
@@ -15,6 +15,7 @@
 | **eGPU 背景自動恢復** | `openpilot/selfdrive/modeld/egpu_recovery.py` | 將 `RuntimeError: AMD failed with 1` 納入 `retryable()` 可重試清單，並針對 Comma 4（總記憶體 3.52 GB）將背景恢復記憶體門檻由 `2.07 GB` 下調至 **`1050 MB`**（`model_size + 300 MB`），避免單次 USB 傳輸瞬斷直接永久退回內建模型。 |
 | **姿態與視覺丟幀容錯** | `openpilot/selfdrive/modeld/fill_model_msg.py` | 將 `vipc_dropped_frames` 容錯門檻由 `< 1` 放寬至 **`< 3`**，減少瞬間排程抖動造成的誤判退出。 |
 | **駕駛監控（DM）超時放寬** | `openpilot/selfdrive/monitoring/policy.py` | 調整視覺監控告警超時為 **`580s / 590s / 600s`**，減少長途行駛誤報干擾。 |
+| **遠端控制與即時監看** | `custom_remote/cam_stream.py`<br>`custom_remote/install_services.sh` | 整合 Tailscale 內網穿透與三鏡頭網頁串流（支援夜視增亮、高畫質截圖、電瓶電壓、自動休眠與遠端重啟/關機）。 |
 
 ---
 
