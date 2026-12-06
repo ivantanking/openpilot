@@ -27,3 +27,4 @@ if [ -z "${CARROT_BIG_MODEL_MANIFEST:-}" ]; then
   if [ -n "$studio_manifest" ]; then export CARROT_BIG_MODEL_MANIFEST="$studio_manifest"; fi
   unset studio_manifest
 fi
+export AM_POWER_LIMIT=175

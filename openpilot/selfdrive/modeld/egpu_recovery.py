@@ -41,7 +41,8 @@ def background_scheduling():
 def retryable(error, manifest):
   # Integrity, contract, numerical and unknown driver errors remain rejected.
   return (gpu_transport_failure(str(error)) or gpu_usb_link_failure(str(error), manifest) or
-          (isinstance(error, TimeoutError) and str(error) == 'precompiled eGPU worker timed out'))
+          (isinstance(error, TimeoutError) and str(error) == 'precompiled eGPU worker timed out') or
+          'RuntimeError: AMD failed with 1' in str(error))
 
 
 def retryable_preparation(error, manifest):
@@ -58,7 +59,7 @@ def prepare_candidate(path, width, height, cancel, manifest):
     raise ValueError('eGPU recovery artifact changed or rejected')
   available = next(int(line.split()[1]) * 1024 for line in Path('/proc/meminfo').read_text().splitlines()
                    if line.startswith('MemAvailable:'))
-  if available < max(2 * 1024**3, 2 * path.stat().st_size + 512 * 1024**2):
+  if available < max(1050 * 1024**2, path.stat().st_size + 300 * 1024**2):
     raise RuntimeError('insufficient memory for background eGPU recovery')
   model = PrecompiledModelState(width, height, path, recovery_cancel=cancel)
   try:

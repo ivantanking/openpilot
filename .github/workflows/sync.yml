@@ -1,38 +1,130 @@
-name: Sync Upstream
+name: Sync Carrot-WIP to My-Carrot
 
 on:
-  # Upstream merges are deliberate maintenance operations.
-  workflow_dispatch:
-    inputs:
-      source_repository:
-        description: "Upstream repository (owner/repository)"
-        required: true
-        type: string
-      target_branch:
-        description: "Branch to synchronize (must also exist in the source repository)"
-        required: true
-        type: string
+  schedule:
+    # 每 2 小時自動執行一次（UTC 偶數整點）
+    - cron: '0 */2 * * *'
+  workflow_dispatch: # 保留手動點擊測試按鈕
 
 permissions:
   contents: write
 
 jobs:
   sync:
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-latest
     steps:
-      - name: Validate explicit synchronization target
-        env:
-          SOURCE_REPOSITORY: ${{ inputs.source_repository }}
-          TARGET_BRANCH: ${{ inputs.target_branch }}
+      - name: Checkout my-carrot
+        uses: actions/checkout@v4
+        with:
+          ref: my-carrot
+          fetch-depth: 0
+
+      - name: Merge upstream carrot-wip and apply custom patches
         run: |
-          if [[ ! "$SOURCE_REPOSITORY" =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ ]]; then
-            echo "::error::Specify a valid upstream owner/repository."
-            exit 1
+          git config user.name "github-actions[bot]"
+          git config user.email "bot@example.com"
+
+          HOST="github.com"
+          OWNER="TonyBinheWu"
+          REPO="sunnypilot"
+          git remote add upstream "https://${HOST}/${OWNER}/${REPO}.git"
+
+          # 抓取原作者 carrot-wip 分支並重置為最新上游基底，同時保留工作流程檔案本身
+          git fetch upstream carrot-wip
+          git reset --hard upstream/carrot-wip
+          git checkout ORIG_HEAD -- .github/workflows/sync.yml
+
+          # 1. 套用駕駛監控超時設定 (580/590/600s)
+          sed -i \
+            -e 's/self\._VISION_POLICY_ALERT_1_TIMEOUT = 5\./self._VISION_POLICY_ALERT_1_TIMEOUT = 580./' \
+            -e 's/self\._VISION_POLICY_ALERT_2_TIMEOUT = 8\./self._VISION_POLICY_ALERT_2_TIMEOUT = 590./' \
+            -e 's/self\._VISION_POLICY_ALERT_3_TIMEOUT = 13\./self._VISION_POLICY_ALERT_3_TIMEOUT = 600./' \
+            openpilot/selfdrive/monitoring/policy.py
+
+          # 2. 套用 175W eGPU 功耗限制（launch_env.sh 與 egpu_power.py 同步設定）
+          grep -qxF 'export AM_POWER_LIMIT=175' launch_env.sh || echo 'export AM_POWER_LIMIT=175' >> launch_env.sh
+          sed -i "s/'AM_POWER_LIMIT': '150'/'AM_POWER_LIMIT': '175'/g" openpilot/selfdrive/modeld/egpu_power.py
+
+          # 3. 套用姿態遺失容錯 (vipc_dropped_frames < 3)
+          sed -i 's/vipc_dropped_frames < 1/vipc_dropped_frames < 3/g' openpilot/selfdrive/modeld/fill_model_msg.py
+
+          # 4. 套用 eGPU 背景自動恢復修正（納入 AMD failed with 1 與下調 Comma 4 記憶體門檻至 1050MB）
+          python3 - << 'EOF'
+          from pathlib import Path
+          p = Path("openpilot/selfdrive/modeld/egpu_recovery.py")
+          text = p.read_text()
+
+          t1 = "(isinstance(error, TimeoutError) and str(error) == 'precompiled eGPU worker timed out'))"
+          r1 = "(isinstance(error, TimeoutError) and str(error) == 'precompiled eGPU worker timed out') or\n          'RuntimeError: AMD failed with 1' in str(error))"
+          if t1 in text and "RuntimeError: AMD failed with 1" not in text:
+            text = text.replace(t1, r1, 1)
+
+          t2 = "if available < max(2 * 1024**3, 2 * path.stat().st_size + 512 * 1024**2):"
+          r2 = "if available < max(1050 * 1024**2, path.stat().st_size + 300 * 1024**2):"
+          if t2 in text:
+            text = text.replace(t2, r2, 1)
+
+          p.write_text(text)
+          EOF
+
+          # 5. 寫入個人專屬 README.md
+          TW_TIME=$(TZ=Asia/Taipei date "+%Y-%m-%d %H:%M:%S")
+          UP_REV=$(git rev-parse --short upstream/carrot-wip)
+          export TW_TIME UP_REV
+          python3 - << 'EOF'
+          import os, textwrap
+          from pathlib import Path
+          Path("README.md").write_text(textwrap.dedent(f"""\
+          # my-carrot (ivantanking/openpilot) ｜繁體中文個人客製分支
+
+          - **最近自動同步時間：** {os.environ['TW_TIME']} (台灣時間)
+          - **目前同步上游版本：** `{os.environ['UP_REV']}`
+
+          本倉庫（`ivantanking/openpilot` · `my-carrot`）基於 TonyBinheWu/sunnypilot (`carrot-wip`) 持續透過 GitHub Actions 每 2 小時自動同步上游更新，並自動套用針對 **Comma 4 (`mici`) + Chestnut eGPU + 2020 Lexus ES300h** 實車驗證的專屬最佳化補丁。
+
+          ---
+
+          ## 本分支專屬客製化項目（`sync.yml` 自動套用）
+
+          | 項目 | 修改檔案 | 調整內容與實車用途 |
+          | :--- | :--- | :--- |
+          | **eGPU 功耗上限調整** | `launch_env.sh`<br>`openpilot/selfdrive/modeld/egpu_power.py` | 將 Toyota / Lexus 車系預設 `AM_POWER_LIMIT` 由 `150` 調整為 **`175`**，提升 Chestnut + AMD RDNA 4 (`gfx1200`) 啟動與高負載穩定度。 |
+          | **eGPU 背景自動恢復** | `openpilot/selfdrive/modeld/egpu_recovery.py` | 將 `RuntimeError: AMD failed with 1` 納入 `retryable()` 可重試清單，並針對 Comma 4（總記憶體 3.52 GB）將背景恢復記憶體門檻由 `2.07 GB` 下調至 **`1050 MB`**（`model_size + 300 MB`），避免單次 USB 傳輸瞬斷直接永久退回內建模型。 |
+          | **姿態與視覺丟幀容錯** | `openpilot/selfdrive/modeld/fill_model_msg.py` | 將 `vipc_dropped_frames` 容錯門檻由 `< 1` 放寬至 **`< 3`**，減少瞬間排程抖動造成的誤判退出。 |
+          | **駕駛監控（DM）超時放寬** | `openpilot/selfdrive/monitoring/policy.py` | 調整視覺監控告警超時為 **`580s / 590s / 600s`**，減少長途行駛誤報干擾。 |
+
+          ---
+
+          ## 安裝與更新方式
+
+          * **快速安裝短網址（Comma 3 / 3X / 4）：**
+            `is.gd/ivanc4`
+          * **完整安裝網址：**
+            `installer.comma.ai/ivantanking/my-carrot`
+          * **上游版本與完整中文說明：**
+            本專案每 2 小時自動同步 `TonyBinheWu/sunnypilot` (`carrot-wip`) 的繁體中文介面、CarrotAssist、FormosaLink、台灣離線地圖與道路辨識功能。
+
+          ---
+
+          ## 安全與法律聲明
+
+          本分支為個人研究與實車測試用途之開源駕駛輔助軟體（基於 openpilot MIT License），並非經認證的自動駕駛產品。使用時請務必遵守當地交通法規，雙手隨時準備接管車輛控制，並自行承擔使用風險。
+          """))
+          EOF
+
+
+          # 將所有客製化檔案與工作流程本身加入暫存並建立 Commit
+          git add \
+            .github/workflows/sync.yml \
+            README.md \
+            launch_env.sh \
+            openpilot/selfdrive/modeld/fill_model_msg.py \
+            openpilot/selfdrive/monitoring/policy.py \
+            openpilot/selfdrive/modeld/egpu_power.py \
+            openpilot/selfdrive/modeld/egpu_recovery.py
+          if ! git diff --cached --quiet; then
+            git commit -m "Auto-apply custom patches and README (DM timeout, 175W eGPU, pose drop, eGPU recovery)"
           fi
-          git check-ref-format --branch "$TARGET_BRANCH"
-      - name: Sync upstream without forcing divergent history
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          SOURCE_REPOSITORY: ${{ inputs.source_repository }}
-          TARGET_BRANCH: ${{ inputs.target_branch }}
-        run: gh repo sync "$GITHUB_REPOSITORY" --source "$SOURCE_REPOSITORY" --branch "$TARGET_BRANCH"
+
+          # 推送回您的 my-carrot 分支
+          git push --force-with-lease origin my-carrot

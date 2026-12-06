@@ -38,7 +38,7 @@ def chestnut_power_env():
   overrides = {key: os.environ[key] for key in ('AM_POWER_LIMIT', 'AM_PERF_LEVEL') if key in os.environ}
   # In the pinned N16 and sunnypilot runtimes a positive limit selects automatic clocks.
   # Preserve the entire user profile, including an explicit zero or a clocks-only override.
-  return overrides or ({'AM_POWER_LIMIT': '150'} if _toyota_vehicle() else {})
+  return overrides or ({'AM_POWER_LIMIT': '175'} if _toyota_vehicle() else {})
 
 
 def configure_chestnut_power():
