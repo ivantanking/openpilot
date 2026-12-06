@@ -29,10 +29,9 @@ jobs:
           REPO="sunnypilot"
           git remote add upstream "https://${HOST}/${OWNER}/${REPO}.git"
 
-          # 抓取原作者 carrot-wip 分支並重置為最新上游基底，同時保留工作流程檔案本身
+          # 抓取原作者 carrot-wip 分支並使用一般合併（保留連續歷史，支援直接 git pull 與車機線上更新）
           git fetch upstream carrot-wip
-          git reset --hard upstream/carrot-wip
-          git checkout ORIG_HEAD -- .github/workflows/sync.yml
+          git merge upstream/carrot-wip -X theirs --no-edit
 
           # 1. 套用駕駛監控超時設定 (580/590/600s)
           sed -i \
@@ -112,10 +111,8 @@ jobs:
           """))
           EOF
 
-
-          # 將所有客製化檔案與工作流程本身加入暫存並建立 Commit
+          # 將所有客製化檔案加入暫存並建立 Commit
           git add \
-            .github/workflows/sync.yml \
             README.md \
             launch_env.sh \
             openpilot/selfdrive/modeld/fill_model_msg.py \
@@ -126,5 +123,5 @@ jobs:
             git commit -m "Auto-apply custom patches and README (DM timeout, 175W eGPU, pose drop, eGPU recovery)"
           fi
 
-          # 推送回您的 my-carrot 分支
-          git push --force-with-lease origin my-carrot
+          # 正常推送回您的 my-carrot 分支（不使用 --force，保持歷史連續）
+          git push origin my-carrot
