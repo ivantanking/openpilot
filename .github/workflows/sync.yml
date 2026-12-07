@@ -138,14 +138,7 @@ jobs:
           sed -i "s/('tici', 'tizi')/('tici', 'tizi', 'mici')/g" openpilot/selfdrive/modeld/local_gpu_warp.py
 
           # 4.4. 套用 sunny_worker.py 單次瞬斷自癒
-          python3 -c '
-from pathlib import Path
-p = Path("openpilot/selfdrive/modeld/sunny_worker.py")
-t = p.read_text()
-old = "        output = engine.run(frames, *cmd)\n        if engine.chestnut and Device['AMD'].error_state.host.view(fmt='q')[0]:\n          raise RuntimeError('AMD runtime error')\n        conn.send((True, output))"
-new = "        try:\n          output = engine.run(frames, *cmd)\n          if engine.chestnut and Device['AMD'].error_state.host.view(fmt='q')[0]:\n            raise RuntimeError('AMD failed with 1')\n        except RuntimeError as exc:\n          if not (engine.chestnut and 'AMD failed' in str(exc)): raise\n          try: Device['AMD'].error_state.host.view(fmt='q')[0] = 0\n          except Exception: pass\n          failures = getattr(engine, '_f', 0) + 1\n          engine._f = failures\n          if failures >= 2 or not (0 <= time.monotonic() - getattr(engine, '_lg', 0) <= 0.100): raise\n          conn.send((True, None))\n          continue\n        engine._f = 0\n        engine._lg = time.monotonic()\n        conn.send((True, output))"
-if old in t: p.write_text(t.replace(old, new, 1))
-'
+          python3 -c "import base64; exec(base64.b64decode('ZnJvbSBwYXRobGliIGltcG9ydCBQYXRoCnAgPSBQYXRoKCJvcGVucGlsb3Qvc2VsZmRyaXZlL21vZGVsZC9zdW5ueV93b3JrZXIucHkiKQp0ID0gcC5yZWFkX3RleHQoKQpvbGQgPSAiICAgICAgICBvdXRwdXQgPSBlbmdpbmUucnVuKGZyYW1lcywgKmNtZClcbiAgICAgICAgaWYgZW5naW5lLmNoZXN0bnV0IGFuZCBEZXZpY2VbJ0FNRCddLmVycm9yX3N0YXRlLmhvc3QudmlldyhmbXQ9J3EnKVswXTpcbiAgICAgICAgICByYWlzZSBSdW50aW1lRXJyb3IoJ0FNRCBydW50aW1lIGVycm9yJylcbiAgICAgICAgY29ubi5zZW5kKChUcnVlLCBvdXRwdXQpKSIKbmV3ID0gIiAgICAgICAgdHJ5OlxuICAgICAgICAgIG91dHB1dCA9IGVuZ2luZS5ydW4oZnJhbWVzLCAqY21kKVxuICAgICAgICAgIGlmIGVuZ2luZS5jaGVzdG51dCBhbmQgRGV2aWNlWydBTUQnXS5lcnJvcl9zdGF0ZS5ob3N0LnZpZXcoZm10PSdxJylbMF06XG4gICAgICAgICAgICByYWlzZSBSdW50aW1lRXJyb3IoJ0FNRCBmYWlsZWQgd2l0aCAxJylcbiAgICAgICAgZXhjZXB0IFJ1bnRpbWVFcnJvciBhcyBleGM6XG4gICAgICAgICAgaWYgbm90IChlbmdpbmUuY2hlc3RudXQgYW5kICdBTUQgZmFpbGVkJyBpbiBzdHIoZXhjKSk6IHJhaXNlXG4gICAgICAgICAgdHJ5OiBEZXZpY2VbJ0FNRCddLmVycm9yX3N0YXRlLmhvc3QudmlldyhmbXQ9J3EnKVswXSA9IDBcbiAgICAgICAgICBleGNlcHQgRXhjZXB0aW9uOiBwYXNzXG4gICAgICAgICAgZiA9IGdldGF0dHIoZW5naW5lLCAnX2YnLCAwKSArIDFcbiAgICAgICAgICBlbmdpbmUuX2YgPSBmXG4gICAgICAgICAgaWYgZiA+PSAyIG9yIG5vdCAoMCA8PSB0aW1lLm1vbm90b25pYygpIC0gZ2V0YXR0cihlbmdpbmUsICdfbGcnLCAwKSA8PSAwLjEwMCk6IHJhaXNlXG4gICAgICAgICAgY29ubi5zZW5kKChUcnVlLCBOb25lKSlcbiAgICAgICAgICBjb250aW51ZVxuICAgICAgICBlbmdpbmUuX2YgPSAwXG4gICAgICAgIGVuZ2luZS5fbGcgPSB0aW1lLm1vbm90b25pYygpXG4gICAgICAgIGNvbm4uc2VuZCgoVHJ1ZSwgb3V0cHV0KSkiCmlmIG9sZCBpbiB0OiBwLndyaXRlX3RleHQodC5yZXBsYWNlKG9sZCwgbmV3LCAxKSkK'))"
 
           # 4.5. 套用外接 USB HUD 繁體中文化與中文字型碼點補丁
                     python3 custom_remote/hud_zhtw.py
