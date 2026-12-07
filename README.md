@@ -1,7 +1,7 @@
 # my-carrot (ivantanking/openpilot) ｜繁體中文個人客製分支
 
-- **最近自動同步時間：** 2026-12-07 17:39:41 (台灣時間)
-- **目前同步上游版本：** `b96f9adf3`
+- **最近自動同步時間：** 2026-12-07 18:39:54 (台灣時間)
+- **目前同步上游版本：** `cedd10b76`
 
 本倉庫（`ivantanking/openpilot` · `my-carrot`）基於 TonyBinheWu/sunnypilot (`carrot-wip`) 持續透過 GitHub Actions 每 2 小時自動同步上游更新，並自動套用針對 **Comma 4 (`mici`) + Chestnut eGPU + 2020 Lexus ES300h** 實車驗證的專屬最佳化補丁。
 
