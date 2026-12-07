@@ -12,7 +12,7 @@ from openpilot.selfdrive.modeld.precompiled_artifact import compile_warp, load_w
 
 
 def use_local_warp(device_type: str) -> bool:
-  return device_type in ('tici', 'tizi')
+  return device_type in ('tici', 'tizi', 'mici')
 
 
 def vehicle_device_type() -> str:
