@@ -137,56 +137,15 @@ jobs:
           # 4.3. 啟用 Comma 4 (mici) 的 LocalWarpRuntime，降低 USB4 影像傳輸頻寬負載
           sed -i "s/('tici', 'tizi')/('tici', 'tizi', 'mici')/g" openpilot/selfdrive/modeld/local_gpu_warp.py
 
-          # 4.4. 套用 sunny_worker.py 單次瞬斷自癒（針對自訂模型 SunnyModelState）
-          python3 - << 'EOF'
-          from pathlib import Path
-          p = Path("openpilot/selfdrive/modeld/sunny_worker.py")
-          t = p.read_text()
-          old_loop = '''    conn.send((True, [k for k in ('nav_map', 'navigation') if k in adapter.numpy_inputs]))
-    while True:
-      cmd = conn.recv()
-      if isinstance(cmd, str) and cmd == 'reset':
-        engine.reset()
-        conn.send((True, None))
-      else:
-        started = time.monotonic()
-        output = engine.run(frames, *cmd)
-        if engine.chestnut and Device['AMD'].error_state.host.view(fmt='q')[0]:
-          raise RuntimeError('AMD runtime error')
-        conn.send((True, output))'''
-          new_loop = '''    conn.send((True, [k for k in ('nav_map', 'navigation') if k in adapter.numpy_inputs]))
-    last_good = None
-    failures = 0
-    while True:
-      cmd = conn.recv()
-      if isinstance(cmd, str) and cmd == 'reset':
-        engine.reset()
-        last_good, failures = None, 0
-        conn.send((True, None))
-      else:
-        started = time.monotonic()
-        try:
-          output = engine.run(frames, *cmd)
-          if engine.chestnut and Device['AMD'].error_state.host.view(fmt='q')[0]:
-            raise RuntimeError('AMD failed with 1')
-        except RuntimeError as exc:
-          if not (engine.chestnut and 'AMD failed' in str(exc)):
-            raise
-          try:
-            Device['AMD'].error_state.host.view(fmt='q')[0] = 0
-          except Exception:
-            pass
-          failures += 1
-          if failures >= 2 or last_good is None or not (0 <= time.monotonic() - last_good <= 0.100):
-            raise
-          conn.send((True, None))
-          continue
-        failures = 0
-        last_good = time.monotonic()
-        conn.send((True, output))'''
-          if old_loop in t:
-            p.write_text(t.replace(old_loop, new_loop, 1))
-          EOF
+          # 4.4. 套用 sunny_worker.py 單次瞬斷自癒
+          python3 -c '
+from pathlib import Path
+p = Path("openpilot/selfdrive/modeld/sunny_worker.py")
+t = p.read_text()
+old = "        output = engine.run(frames, *cmd)\n        if engine.chestnut and Device['AMD'].error_state.host.view(fmt='q')[0]:\n          raise RuntimeError('AMD runtime error')\n        conn.send((True, output))"
+new = "        try:\n          output = engine.run(frames, *cmd)\n          if engine.chestnut and Device['AMD'].error_state.host.view(fmt='q')[0]:\n            raise RuntimeError('AMD failed with 1')\n        except RuntimeError as exc:\n          if not (engine.chestnut and 'AMD failed' in str(exc)): raise\n          try: Device['AMD'].error_state.host.view(fmt='q')[0] = 0\n          except Exception: pass\n          failures = getattr(engine, '_f', 0) + 1\n          engine._f = failures\n          if failures >= 2 or not (0 <= time.monotonic() - getattr(engine, '_lg', 0) <= 0.100): raise\n          conn.send((True, None))\n          continue\n        engine._f = 0\n        engine._lg = time.monotonic()\n        conn.send((True, output))"
+if old in t: p.write_text(t.replace(old, new, 1))
+'
 
           # 4.5. 套用外接 USB HUD 繁體中文化與中文字型碼點補丁
                     python3 custom_remote/hud_zhtw.py
