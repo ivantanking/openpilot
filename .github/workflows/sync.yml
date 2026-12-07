@@ -66,6 +66,9 @@ jobs:
           p.write_text(text)
           EOF
 
+          # 4.5. 套用外接 USB HUD 繁體中文化與中文字型碼點補丁
+          python3 custom_remote/hud_zhtw.py
+
           # 5. 寫入個人專屬 README.md
           TW_TIME=$(TZ=Asia/Taipei date "+%Y-%m-%d %H:%M:%S")
           UP_REV=$(git rev-parse --short upstream/carrot-wip)
@@ -148,7 +151,11 @@ jobs:
             openpilot/selfdrive/modeld/fill_model_msg.py \
             openpilot/selfdrive/monitoring/policy.py \
             openpilot/selfdrive/modeld/egpu_power.py \
-            openpilot/selfdrive/modeld/egpu_recovery.py
+            openpilot/selfdrive/modeld/egpu_recovery.py \
+            openpilot/selfdrive/carrot/cluster/cluster_display.py \
+            openpilot/selfdrive/carrot/cluster/cluster_git_status.py \
+            openpilot/selfdrive/carrot/cluster/cluster_renderer.py \
+            openpilot/selfdrive/carrot/cluster/render_gear_screens.py
           if ! git diff --cached --quiet; then
             git commit -m "Auto-apply custom patches and README (DM timeout, 175W eGPU, pose drop, eGPU recovery)"
           fi

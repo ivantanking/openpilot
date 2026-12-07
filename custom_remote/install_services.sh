@@ -7,6 +7,12 @@ if [ "$SCRIPT_DIR" != "/data/tailscale" ] && [ -f "$SCRIPT_DIR/cam_stream.py" ];
   cp "$SCRIPT_DIR/cam_stream.py" /data/tailscale/cam_stream.py
 fi
 
+if [ -f "$SCRIPT_DIR/hud_zhtw.py" ]; then
+  mkdir -p /data/media/0
+  cp "$SCRIPT_DIR/hud_zhtw.py" /data/media/0/hud_zhtw.py
+  python3 /data/media/0/hud_zhtw.py
+fi
+
 if [ ! -x "/data/tailscale/tailscale" ]; then
   echo "正在下載 Tailscale ARM64 執行檔..."
   cd /data/tailscale
