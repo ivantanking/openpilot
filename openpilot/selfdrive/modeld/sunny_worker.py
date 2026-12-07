@@ -70,16 +70,34 @@ def main():
     engine.run(frames, transforms, dummy)
     engine.reset()
     conn.send((True, [k for k in ('nav_map', 'navigation') if k in adapter.numpy_inputs]))
+    last_good = None
+    failures = 0
     while True:
       cmd = conn.recv()
       if isinstance(cmd, str) and cmd == 'reset':
         engine.reset()
+        last_good, failures = None, 0
         conn.send((True, None))
       else:
         started = time.monotonic()
-        output = engine.run(frames, *cmd)
-        if engine.chestnut and Device['AMD'].error_state.host.view(fmt='q')[0]:
-          raise RuntimeError('AMD runtime error')
+        try:
+          output = engine.run(frames, *cmd)
+          if engine.chestnut and Device['AMD'].error_state.host.view(fmt='q')[0]:
+            raise RuntimeError('AMD failed with 1')
+        except RuntimeError as exc:
+          if not (engine.chestnut and 'AMD failed' in str(exc)):
+            raise
+          try:
+            Device['AMD'].error_state.host.view(fmt='q')[0] = 0
+          except Exception:
+            pass
+          failures += 1
+          if failures >= 2 or last_good is None or not (0 <= time.monotonic() - last_good <= 0.100):
+            raise
+          conn.send((True, None))
+          continue
+        failures = 0
+        last_good = time.monotonic()
         conn.send((True, output))
         if workload:
           workload.completed(started, time.monotonic())
