@@ -15,16 +15,33 @@ sleep_sec = float(open(CFG).read().strip()) if __import__("os").path.exists(CFG)
 class ThreadedHTTPServer(ThreadingMixIn, HTTPServer): daemon_threads = True
 def v_loop():
     global latest_v
+    import glob
     try:
         import cereal.messaging as messaging
         sm = messaging.SubMaster(["peripheralState"])
-        while True:
-            sm.update(1000)
-            if sm.updated["peripheralState"]:
-                v = sm["peripheralState"].voltage / 1000.0
-                if v > 1.0: latest_v = v
-            time.sleep(2.0)
-    except Exception: pass
+    except Exception:
+        sm = None
+    while True:
+        found = 0.0
+        if sm is not None:
+            try:
+                sm.update(500)
+                raw = sm["peripheralState"].voltage
+                v = raw / 1000.0 if raw > 100 else float(raw)
+                if 5.0 < v < 30.0: found = v
+            except Exception: pass
+        if found == 0.0:
+            for path in glob.glob("/sys/class/hwmon/*/in*_input") + glob.glob("/sys/class/power_supply/*/voltage_now"):
+                try:
+                    val = float(open(path).read().strip())
+                    v = val / 1e6 if val > 100000 else (val / 1000.0 if val > 100 else val)
+                    if 8.0 < v < 16.5:
+                        found = v
+                        break
+                except Exception: pass
+        if found > 0.0: latest_v = found
+        time.sleep(2.0)
+
 def sleep_cam():
     global spawned_proc
     with lock:
