@@ -17,7 +17,8 @@ low_v = float(open(VCFG).read().strip()) if __import__("os").path.exists(VCFG) e
 class ThreadedHTTPServer(ThreadingMixIn, HTTPServer): daemon_threads = True
 def v_loop():
     global latest_v
-    import glob
+    low_cnt = 0
+    pd_obj = None
     try:
         import cereal.messaging as messaging
         sm = messaging.SubMaster(["peripheralState"])
@@ -27,30 +28,39 @@ def v_loop():
         found = 0.0
         if sm is not None:
             try:
-                sm.update(500)
-                raw = sm["peripheralState"].voltage
-                v = raw / 1000.0 if raw > 100 else float(raw)
-                if 5.0 < v < 30.0: found = v
-            except Exception: pass
-        if found == 0.0:
-            for path in glob.glob("/sys/class/hwmon/*/in*_input") + glob.glob("/sys/class/power_supply/*/voltage_now"):
-                try:
-                    val = float(open(path).read().strip())
-                    v = val / 1e6 if val > 100000 else (val / 1000.0 if val > 100 else val)
-                    if 8.0 < v < 16.5:
+                sm.update(300)
+                if sm.updated["peripheralState"]:
+                    raw = sm["peripheralState"].voltage
+                    v = raw / 1000.0 if raw > 100 else float(raw)
+                    if 10.0 <= v <= 15.5:
                         found = v
-                        break
-                except Exception: pass
+            except Exception:
+                pass
+        if found == 0.0:
+            try:
+                if pd_obj is None:
+                    from panda import Panda
+                    pd_obj = Panda()
+                h = pd_obj.health()
+                raw = h.get("voltage", 0)
+                v = raw / 1000.0 if raw > 100 else float(raw)
+                if 10.0 <= v <= 15.5:
+                    found = v
+            except Exception:
+                pd_obj = None
         if found > 0.0:
             latest_v = found
             if low_v > 0 and found < low_v:
-                low_cnt = globals().get("low_cnt", 0) + 1
-                if low_cnt >= 15:
+                low_cnt += 1
+                if low_cnt >= 6:
                     print(f"低電壓保護觸發 ({found:.2f}V < {low_v}V)，執行關機", flush=True)
                     subprocess.Popen(["sudo", "poweroff"])
             else:
                 low_cnt = 0
-        time.sleep(2.0)
+        else:
+            latest_v = 0.0
+            low_cnt = 0
+        time.sleep(5.0)
 
 def sleep_cam():
     global spawned_proc
