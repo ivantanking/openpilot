@@ -3,13 +3,10 @@ import time
 
 from openpilot.selfdrive.modeld.output_validation import NonFiniteModelOutput, validate_compiled_output
 
-
 MAX_HOLD_SECONDS = .100
-
 
 class RepeatedInvalidModelOutput(ValueError):
   pass
-
 
 def _clear_amd_error_state(runtime):
   try:
@@ -20,10 +17,8 @@ def _clear_amd_error_state(runtime):
   except Exception:
     pass
 
-
 def _is_transient_amd_error(exc):
   return isinstance(exc, RuntimeError) and "AMD failed with 1" in str(exc)
-
 
 class OutputRecovery:
   def __init__(self, runtime, count, report, clock=time.monotonic):
