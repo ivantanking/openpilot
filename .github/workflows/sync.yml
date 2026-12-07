@@ -142,218 +142,218 @@ jobs:
           import textwrap
           from pathlib import Path
           Path("openpilot/selfdrive/modeld/sunny_worker.py").write_text(textwrap.dedent('''\
-"""sunnypilot plain artifact worker. Keep the selector's tinygrad out of the primary interpreter."""
-import mmap
-from multiprocessing.connection import Connection
-import os
-import sys
-import threading
-import time
+          """sunnypilot plain artifact worker. Keep the selector's tinygrad out of the primary interpreter."""
+          import mmap
+          from multiprocessing.connection import Connection
+          import os
+          import sys
+          import threading
+          import time
 
-from openpilot.common import sunny_models as library
-
-
-def watch_parent(pid):
-  while os.getppid() == pid:
-    time.sleep(.2)
-  os._exit(1)
+          from openpilot.common import sunny_models as library
 
 
-def load_engine(key, w, h, validate_device=None):
-  entry = library.catalog()[key]
-  model = library.model_file(key)
-  big = entry['big']
-  warp = library.warp_directory() / f"{'big_' if big else ''}driving_warp_{w}x{h}_tinygrad.pkl"
-  if library.digest(model) != entry['sha256'] or library.digest(warp) != library.WARPS[warp.name][0]:
-    raise ValueError('sunnypilot model or camera kernel checksum mismatch')
-  if big:
-    from openpilot.selfdrive.modeld.precompiled_worker import claim_gpu_owner
-    from openpilot.selfdrive.modeld.egpu_power import configure_chestnut_power
-    claim_gpu_owner()
-    configure_chestnut_power()
-  sys.path.insert(0, str(library.runtime()))
-  os.environ.update(DEV='USB+AMD:LLVM' if big else 'QCOM', GMMU='0', JIT_BATCH_SIZE='0')
-  from tinygrad import Device
-  import tinygrad
-  from pathlib import Path
-  if not Path(tinygrad.__file__).resolve().is_relative_to(library.runtime().resolve()):
-    raise RuntimeError('Incorrect tinygrad runtime')
-  from openpilot.sunnypilot.modeld_v2.helpers import load_model, patch_fetch_fw
-  patch_fetch_fw()
-  from openpilot.sunnypilot.modeld_v2.frame_fusion import fused_with_warp
-  from openpilot.sunnypilot.modeld_v2.model_adapters import get_model_adapter
-  from openpilot.sunnypilot.modeld_v2.inference import Inference
-  if big and not Device['AMD'].is_usb:
-    raise RuntimeError('USB AMD backend required')
-  if validate_device is not None:
-    validate_device(Device['AMD'])
-  device = 'AMD' if big else 'QCOM'
-  jits = load_model(str(model), extend=fused_with_warp(int(w), int(h), big))
-  adapter = get_model_adapter(jits, int(w), int(h), device, device, jits['metadata'].get('warp_dev',device), big)
-  return Inference(adapter, entry)
+          def watch_parent(pid):
+            while os.getppid() == pid:
+              time.sleep(.2)
+            os._exit(1)
 
 
-def main():
-  key, w, h, socket_fd, file_fd, parent = sys.argv[1:]
-  threading.Thread(target=watch_parent, args=(int(parent),), daemon=True).start()
-  conn = Connection(int(socket_fd))
-  try:
-    import numpy as np
-    engine = load_engine(key, int(w), int(h))
-    from tinygrad import Device
-    from openpilot.selfdrive.modeld.gpu_workload import GpuWorkload
-    workload = GpuWorkload(Device["AMD"], key) if engine.chestnut else None
-    adapter = engine.adapter
-    shared = mmap.mmap(int(file_fd), 0)
-    size = len(shared) // 2
-    frames = {name: np.frombuffer(shared, np.uint8, size, i * size)
-              for i, name in enumerate((adapter._road_key, adapter._wide_key))}
-    # Exercise the selected model's actual output contract before declaring it loadable.
-    dummy = dict(desire_pulse=np.zeros(8), lateral_control_params=np.zeros(2), action_t=np.zeros(2), traffic_convention=np.array([1., 0.]))
-    transforms = {name: np.eye(3, dtype=np.float32) for name in ('img', 'big_img')}
-    engine.run(frames, transforms, dummy)
-    engine.reset()
-    conn.send((True, [k for k in ('nav_map', 'navigation') if k in adapter.numpy_inputs]))
-    last_good = None
-    failures = 0
-    while True:
-      cmd = conn.recv()
-      if isinstance(cmd, str) and cmd == 'reset':
-        engine.reset()
-        last_good, failures = None, 0
-        conn.send((True, None))
-      else:
-        started = time.monotonic()
-        try:
-          output = engine.run(frames, *cmd)
-          if engine.chestnut and Device['AMD'].error_state.host.view(fmt='q')[0]:
-            raise RuntimeError('AMD failed with 1')
-        except RuntimeError as exc:
-          if not (engine.chestnut and 'AMD failed' in str(exc)):
-            raise
-          try:
-            Device['AMD'].error_state.host.view(fmt='q')[0] = 0
-          except Exception:
-            pass
-          failures += 1
-          if failures >= 2 or last_good is None or not (0 <= time.monotonic() - last_good <= 0.100):
-            raise
-          conn.send((True, None))
-          continue
-        failures = 0
-        last_good = time.monotonic()
-        conn.send((True, output))
-        if workload:
-          workload.completed(started, time.monotonic())
-  except (EOFError, BrokenPipeError):
-    pass
-  except Exception as exc:
-    conn.send((False, str(exc)))
-  finally:
-    conn.close()
+          def load_engine(key, w, h, validate_device=None):
+            entry = library.catalog()[key]
+            model = library.model_file(key)
+            big = entry['big']
+            warp = library.warp_directory() / f"{'big_' if big else ''}driving_warp_{w}x{h}_tinygrad.pkl"
+            if library.digest(model) != entry['sha256'] or library.digest(warp) != library.WARPS[warp.name][0]:
+              raise ValueError('sunnypilot model or camera kernel checksum mismatch')
+            if big:
+              from openpilot.selfdrive.modeld.precompiled_worker import claim_gpu_owner
+              from openpilot.selfdrive.modeld.egpu_power import configure_chestnut_power
+              claim_gpu_owner()
+              configure_chestnut_power()
+            sys.path.insert(0, str(library.runtime()))
+            os.environ.update(DEV='USB+AMD:LLVM' if big else 'QCOM', GMMU='0', JIT_BATCH_SIZE='0')
+            from tinygrad import Device
+            import tinygrad
+            from pathlib import Path
+            if not Path(tinygrad.__file__).resolve().is_relative_to(library.runtime().resolve()):
+              raise RuntimeError('Incorrect tinygrad runtime')
+            from openpilot.sunnypilot.modeld_v2.helpers import load_model, patch_fetch_fw
+            patch_fetch_fw()
+            from openpilot.sunnypilot.modeld_v2.frame_fusion import fused_with_warp
+            from openpilot.sunnypilot.modeld_v2.model_adapters import get_model_adapter
+            from openpilot.sunnypilot.modeld_v2.inference import Inference
+            if big and not Device['AMD'].is_usb:
+              raise RuntimeError('USB AMD backend required')
+            if validate_device is not None:
+              validate_device(Device['AMD'])
+            device = 'AMD' if big else 'QCOM'
+            jits = load_model(str(model), extend=fused_with_warp(int(w), int(h), big))
+            adapter = get_model_adapter(jits, int(w), int(h), device, device, jits['metadata'].get('warp_dev',device), big)
+            return Inference(adapter, entry)
 
 
-if __name__ == '__main__':
-  main()
-          '''))
-          EOF
+          def main():
+            key, w, h, socket_fd, file_fd, parent = sys.argv[1:]
+            threading.Thread(target=watch_parent, args=(int(parent),), daemon=True).start()
+            conn = Connection(int(socket_fd))
+            try:
+              import numpy as np
+              engine = load_engine(key, int(w), int(h))
+              from tinygrad import Device
+              from openpilot.selfdrive.modeld.gpu_workload import GpuWorkload
+              workload = GpuWorkload(Device["AMD"], key) if engine.chestnut else None
+              adapter = engine.adapter
+              shared = mmap.mmap(int(file_fd), 0)
+              size = len(shared) // 2
+              frames = {name: np.frombuffer(shared, np.uint8, size, i * size)
+                        for i, name in enumerate((adapter._road_key, adapter._wide_key))}
+              # Exercise the selected model's actual output contract before declaring it loadable.
+              dummy = dict(desire_pulse=np.zeros(8), lateral_control_params=np.zeros(2), action_t=np.zeros(2), traffic_convention=np.array([1., 0.]))
+              transforms = {name: np.eye(3, dtype=np.float32) for name in ('img', 'big_img')}
+              engine.run(frames, transforms, dummy)
+              engine.reset()
+              conn.send((True, [k for k in ('nav_map', 'navigation') if k in adapter.numpy_inputs]))
+              last_good = None
+              failures = 0
+              while True:
+                cmd = conn.recv()
+                if isinstance(cmd, str) and cmd == 'reset':
+                  engine.reset()
+                  last_good, failures = None, 0
+                  conn.send((True, None))
+                else:
+                  started = time.monotonic()
+                  try:
+                    output = engine.run(frames, *cmd)
+                    if engine.chestnut and Device['AMD'].error_state.host.view(fmt='q')[0]:
+                      raise RuntimeError('AMD failed with 1')
+                  except RuntimeError as exc:
+                    if not (engine.chestnut and 'AMD failed' in str(exc)):
+                      raise
+                    try:
+                      Device['AMD'].error_state.host.view(fmt='q')[0] = 0
+                    except Exception:
+                      pass
+                    failures += 1
+                    if failures >= 2 or last_good is None or not (0 <= time.monotonic() - last_good <= 0.100):
+                      raise
+                    conn.send((True, None))
+                    continue
+                  failures = 0
+                  last_good = time.monotonic()
+                  conn.send((True, output))
+                  if workload:
+                    workload.completed(started, time.monotonic())
+            except (EOFError, BrokenPipeError):
+              pass
+            except Exception as exc:
+              conn.send((False, str(exc)))
+            finally:
+              conn.close()
 
-          # 4.5. 套用外接 USB HUD 繁體中文化與中文字型碼點補丁
-          python3 custom_remote/hud_zhtw.py
 
-          # 5. 寫入個人專屬 README.md
-          TW_TIME=$(TZ=Asia/Taipei date "+%Y-%m-%d %H:%M:%S")
-          UP_REV=$(git rev-parse --short upstream/carrot-wip)
-          export TW_TIME UP_REV
-          python3 - << 'EOF'
-          import os, textwrap
-          from pathlib import Path
-          Path("README.md").write_text(textwrap.dedent(f"""\
-          # my-carrot (ivantanking/openpilot) ｜繁體中文個人客製分支
+          if __name__ == '__main__':
+            main()
+                    '''))
+                    EOF
 
-          - **最近自動同步時間：** {os.environ['TW_TIME']} (台灣時間)
-          - **目前同步上游版本：** `{os.environ['UP_REV']}`
+                    # 4.5. 套用外接 USB HUD 繁體中文化與中文字型碼點補丁
+                    python3 custom_remote/hud_zhtw.py
 
-          本倉庫（`ivantanking/openpilot` · `my-carrot`）基於 TonyBinheWu/sunnypilot (`carrot-wip`) 持續透過 GitHub Actions 每 2 小時自動同步上游更新，並自動套用針對 **Comma 4 (`mici`) + Chestnut eGPU + 2020 Lexus ES300h** 實車驗證的專屬最佳化補丁。
+                    # 5. 寫入個人專屬 README.md
+                    TW_TIME=$(TZ=Asia/Taipei date "+%Y-%m-%d %H:%M:%S")
+                    UP_REV=$(git rev-parse --short upstream/carrot-wip)
+                    export TW_TIME UP_REV
+                    python3 - << 'EOF'
+                    import os, textwrap
+                    from pathlib import Path
+                    Path("README.md").write_text(textwrap.dedent(f"""\
+                    # my-carrot (ivantanking/openpilot) ｜繁體中文個人客製分支
 
-          ---
+                    - **最近自動同步時間：** {os.environ['TW_TIME']} (台灣時間)
+                    - **目前同步上游版本：** `{os.environ['UP_REV']}`
 
-          ## 本分支專屬客製化項目（`sync.yml` 自動套用）
+                    本倉庫（`ivantanking/openpilot` · `my-carrot`）基於 TonyBinheWu/sunnypilot (`carrot-wip`) 持續透過 GitHub Actions 每 2 小時自動同步上游更新，並自動套用針對 **Comma 4 (`mici`) + Chestnut eGPU + 2020 Lexus ES300h** 實車驗證的專屬最佳化補丁。
 
-          | 項目 | 修改檔案 | 調整內容與實車用途 |
-          | :--- | :--- | :--- |
-          | **eGPU 功耗上限調整** | `launch_env.sh`<br>`openpilot/selfdrive/modeld/egpu_power.py` | 將 Toyota / Lexus 車系預設 `AM_POWER_LIMIT` 由 `150` 調整為 **`175`**，提升 Chestnut + AMD RDNA 4 (`gfx1200`) 啟動與高負載穩定度。 |
-          | **eGPU 背景自動恢復** | `openpilot/selfdrive/modeld/egpu_recovery.py` | 將 `RuntimeError: AMD failed with 1` 納入 `retryable()` 可重試清單，並針對 Comma 4（總記憶體 3.52 GB）將背景恢復記憶體門檻由 `2.07 GB` 下調至 **`1050 MB`**（`model_size + 300 MB`），避免單次 USB 傳輸瞬斷直接永久退回內建模型。 |
-          | **姿態與視覺丟幀容錯** | `openpilot/selfdrive/modeld/fill_model_msg.py` | 將 `vipc_dropped_frames` 容錯門檻由 `< 1` 放寬至 **`< 3`**，減少瞬間排程抖動造成的誤判退出。 |
-          | **駕駛監控（DM）超時放寬** | `openpilot/selfdrive/monitoring/policy.py` | 調整視覺監控告警超時為 **`580s / 590s / 600s`**，減少長途行駛誤報干擾。 |
-          | **遠端控制與即時監看** | `custom_remote/cam_stream.py`<br>`custom_remote/install_services.sh` | 整合 Tailscale 內網穿透與三鏡頭網頁串流（支援夜視增亮、高畫質截圖、電瓶電壓、自動休眠與遠端重啟/關機）。 |
+                    ---
 
-          ---
+                    ## 本分支專屬客製化項目（`sync.yml` 自動套用）
 
-          ## 安裝與更新方式
+                    | 項目 | 修改檔案 | 調整內容與實車用途 |
+                    | :--- | :--- | :--- |
+                    | **eGPU 功耗上限調整** | `launch_env.sh`<br>`openpilot/selfdrive/modeld/egpu_power.py` | 將 Toyota / Lexus 車系預設 `AM_POWER_LIMIT` 由 `150` 調整為 **`175`**，提升 Chestnut + AMD RDNA 4 (`gfx1200`) 啟動與高負載穩定度。 |
+                    | **eGPU 背景自動恢復** | `openpilot/selfdrive/modeld/egpu_recovery.py` | 將 `RuntimeError: AMD failed with 1` 納入 `retryable()` 可重試清單，並針對 Comma 4（總記憶體 3.52 GB）將背景恢復記憶體門檻由 `2.07 GB` 下調至 **`1050 MB`**（`model_size + 300 MB`），避免單次 USB 傳輸瞬斷直接永久退回內建模型。 |
+                    | **姿態與視覺丟幀容錯** | `openpilot/selfdrive/modeld/fill_model_msg.py` | 將 `vipc_dropped_frames` 容錯門檻由 `< 1` 放寬至 **`< 3`**，減少瞬間排程抖動造成的誤判退出。 |
+                    | **駕駛監控（DM）超時放寬** | `openpilot/selfdrive/monitoring/policy.py` | 調整視覺監控告警超時為 **`580s / 590s / 600s`**，減少長途行駛誤報干擾。 |
+                    | **遠端控制與即時監看** | `custom_remote/cam_stream.py`<br>`custom_remote/install_services.sh` | 整合 Tailscale 內網穿透與三鏡頭網頁串流（支援夜視增亮、高畫質截圖、電瓶電壓、自動休眠與遠端重啟/關機）。 |
 
-          * **快速安裝短網址（Comma 3 / 3X / 4）：**
-            `is.gd/ivanc4`
-          * **完整安裝網址：**
-            `installer.comma.ai/ivantanking/my-carrot`
-          * **上游版本與完整中文說明：**
-            本專案每 2 小時自動同步 `TonyBinheWu/sunnypilot` (`carrot-wip`) 的繁體中文介面、CarrotAssist、FormosaLink、台灣離線地圖與道路辨識功能。
+                    ---
 
-          ---
+                    ## 安裝與更新方式
 
-          ## 遠端控制與一鍵恢復指南
+                    * **快速安裝短網址（Comma 3 / 3X / 4）：**
+                      `is.gd/ivanc4`
+                    * **完整安裝網址：**
+                      `installer.comma.ai/ivantanking/my-carrot`
+                    * **上游版本與完整中文說明：**
+                      本專案每 2 小時自動同步 `TonyBinheWu/sunnypilot` (`carrot-wip`) 的繁體中文介面、CarrotAssist、FormosaLink、台灣離線地圖與道路辨識功能。
 
-          ### 1. 日常遠端操作（需開啟手機/電腦 Tailscale App）
+                    ---
 
-          * **即時三鏡頭監看、夜視增亮、截圖與電瓶電壓：**
-          ```text
-          http://100.71.246.5:8088
-          ```
-          * **CarrotPilot 網頁調參設定：**
-          ```text
-          http://100.71.246.5:7000
-          ```
-          * **歷史行車影片回放與下載（Fleet Manager）：**
-          ```text
-          http://100.71.246.5:8082
-          ```
-          * **SSH 遠端終端機連線：**
-          ```bash
-          ssh comma@100.71.246.5
-          ```
+                    ## 遠端控制與一鍵恢復指南
 
-          ### 2. 未來刷機或重裝系統後的「一鍵恢復指令」
-          只要重新安裝並拉下 `my-carrot` 分支後，在終端機執行這一行即可全自動下載、部署並啟動所有背景服務：
-          ```bash
-          bash /data/openpilot/custom_remote/install_services.sh
-          ```
+                    ### 1. 日常遠端操作（需開啟手機/電腦 Tailscale App）
 
-          ---
+                    * **即時三鏡頭監看、夜視增亮、截圖與電瓶電壓：**
+                    ```text
+                    http://100.71.246.5:8088
+                    ```
+                    * **CarrotPilot 網頁調參設定：**
+                    ```text
+                    http://100.71.246.5:7000
+                    ```
+                    * **歷史行車影片回放與下載（Fleet Manager）：**
+                    ```text
+                    http://100.71.246.5:8082
+                    ```
+                    * **SSH 遠端終端機連線：**
+                    ```bash
+                    ssh comma@100.71.246.5
+                    ```
 
-          ## 安全與法律聲明
+                    ### 2. 未來刷機或重裝系統後的「一鍵恢復指令」
+                    只要重新安裝並拉下 `my-carrot` 分支後，在終端機執行這一行即可全自動下載、部署並啟動所有背景服務：
+                    ```bash
+                    bash /data/openpilot/custom_remote/install_services.sh
+                    ```
 
-          本分支為個人研究與實車測試用途之開源駕駛輔助軟體（基於 openpilot MIT License），並非經認證的自動駕駛產品。使用時請務必遵守當地交通法規，雙手隨時準備接管車輛控制，並自行承擔使用風險。
-          """))
-          EOF
+                    ---
 
-          # 將所有客製化檔案加入暫存並建立 Commit
-          git add \
-            README.md \
-            launch_env.sh \
-            openpilot/selfdrive/modeld/fill_model_msg.py \
-            openpilot/selfdrive/monitoring/policy.py \
-            openpilot/selfdrive/modeld/egpu_power.py \
-            openpilot/selfdrive/modeld/egpu_recovery.py \
-            openpilot/selfdrive/modeld/egpu_output_recovery.py \
-            openpilot/selfdrive/modeld/local_gpu_warp.py \
-            openpilot/selfdrive/modeld/sunny_worker.py \
-            openpilot/selfdrive/carrot/cluster/cluster_display.py \
-            openpilot/selfdrive/carrot/cluster/cluster_git_status.py \
-            openpilot/selfdrive/carrot/cluster/cluster_renderer.py \
-            openpilot/selfdrive/carrot/cluster/render_gear_screens.py
-          if ! git diff --cached --quiet; then
-            git commit -m "Auto-apply custom patches and README (DM timeout, 175W eGPU, pose drop, eGPU recovery)"
-          fi
+                    ## 安全與法律聲明
 
-          # 正常推送回您的 my-carrot 分支（不使用 --force，保持歷史連續）
-          git push origin my-carrot
+                    本分支為個人研究與實車測試用途之開源駕駛輔助軟體（基於 openpilot MIT License），並非經認證的自動駕駛產品。使用時請務必遵守當地交通法規，雙手隨時準備接管車輛控制，並自行承擔使用風險。
+                    """))
+                    EOF
+
+                    # 將所有客製化檔案加入暫存並建立 Commit
+                    git add \
+                      README.md \
+                      launch_env.sh \
+                      openpilot/selfdrive/modeld/fill_model_msg.py \
+                      openpilot/selfdrive/monitoring/policy.py \
+                      openpilot/selfdrive/modeld/egpu_power.py \
+                      openpilot/selfdrive/modeld/egpu_recovery.py \
+                      openpilot/selfdrive/modeld/egpu_output_recovery.py \
+                      openpilot/selfdrive/modeld/local_gpu_warp.py \
+                      openpilot/selfdrive/modeld/sunny_worker.py \
+                      openpilot/selfdrive/carrot/cluster/cluster_display.py \
+                      openpilot/selfdrive/carrot/cluster/cluster_git_status.py \
+                      openpilot/selfdrive/carrot/cluster/cluster_renderer.py \
+                      openpilot/selfdrive/carrot/cluster/render_gear_screens.py
+                    if ! git diff --cached --quiet; then
+                      git commit -m "Auto-apply custom patches and README (DM timeout, 175W eGPU, pose drop, eGPU recovery)"
+                    fi
+
+                    # 正常推送回您的 my-carrot 分支（不使用 --force，保持歷史連續）
+                    git push origin my-carrot
