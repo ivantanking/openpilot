@@ -123,7 +123,7 @@ def render_review(output: Path, baseline_ref: str | None) -> None:
                     ("R-left", replace(reverse, steering_angle_deg=160.0, left_blindspot=True)),
                     ("R-right", replace(reverse, steering_angle_deg=-160.0, right_blindspot=True)),
                     ("P-ioniq5", replace(park, car_fingerprint="HYUNDAI_IONIQ_5")),
-                    ("R-alert", replace(reverse, alert=ClusterAlert("주변을 확인하세요", "합성 경고", size=2, status=1))),
+                    ("R-alert", replace(reverse, alert=ClusterAlert("請注意周圍環境", "模擬警告", size=2, status=1))),
                 ):
                     capture(renderer, f"{theme}-{name}", state)
                     previews.append(f"{theme}-{name}")

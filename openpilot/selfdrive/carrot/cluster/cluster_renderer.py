@@ -465,9 +465,9 @@ CLEAN_TTC_RED_S = 2.5
 # EV6 HUD patch v22: signal assist chip, see ClusterUiRenderer._ev6_draw_signal_assist_chip
 CLEAN_CAMERA_SHOW_M = 1000  # speed camera chip appears this far before the camera
 CLEAN_SLOWDOWN_LABELS_KO = {
-    "turn": "커브", "vturn": "커브", "atc": "커브", "atc2": "커브", "cam": "카메라", "section": "구간단속",
-    "bump": "방지턱", "school": "어린이", "police": "경찰", "road": "도로제한", "route": "경로",
-    "model": "모델", "gas": "가속", "eco": "에코", "apply": "감속", "waze": "waze",
+    "turn": "彎道", "vturn": "彎道", "atc": "彎道", "atc2": "彎道", "cam": "測速照相", "section": "區間測速",
+    "bump": "減速丘", "school": "學區", "police": "警車", "road": "道路速限", "route": "路徑",
+    "model": "模型", "gas": "加速", "eco": "節能", "apply": "減速", "waze": "waze",
 }
 VEHICLE_CUTIN_TINT = (255, 150, 30)  # EV6 HUD patch v4: cut-in vehicle paint
 GROUND_DARK_RGB = (40, 43, 48)  # EV6 HUD patch v5: charcoal grey road (dark theme)
@@ -1021,7 +1021,7 @@ EV6_PARK_CAR_IMAGE = "/data/ev6_park_car.png"
 EV6_PARK_SCREEN_OFF_FLAG = "/data/ev6_park_screen_off"
 EV6_PARK_IMAGE_RETRY_S = 5.0
 EV6_PARK_DARK_SHADOW_FROM = 0.72  # dark theme: drop translucent pixels below this share of the photo height (ground shadow)
-EV6_PARK_WEEKDAYS_KO = ("월", "화", "수", "목", "금", "토", "일")
+EV6_PARK_WEEKDAYS_KO = ("一", "二", "三", "四", "五", "六", "日")
 EV6_PARK_COLORS_LIGHT = {"bg_top": (246, 247, 249), "bg_bot": (222, 225, 230), "text": (28, 31, 36), "muted": (118, 124, 133),
                          "card": (255, 255, 255), "line": (214, 218, 224), "accent": (0, 122, 255)}
 EV6_PARK_COLORS_DARK = {"bg_top": (30, 33, 38), "bg_bot": (10, 11, 13), "text": (236, 238, 241), "muted": (140, 146, 155),
@@ -1051,24 +1051,24 @@ EV6_WEATHER_REFRESH_S = 600.0
 EV6_WEATHER_RETRY_S = 120.0
 EV6_WEATHER_MAX_AGE_S = 3600.0
 EV6_WEATHER_IDLE_S = 900.0  # stop fetching this long after the parked screen was last shown
-EV6_DUST_GRADES = (("좋음", (38, 166, 91)), ("보통", (255, 159, 10)), ("나쁨", (255, 59, 48)), ("매우나쁨", (175, 82, 222)))
+EV6_DUST_GRADES = (("良好", (38, 166, 91)), ("普通", (255, 159, 10)), ("差", (255, 59, 48)), ("非常差", (175, 82, 222)))
 
 
 def ev6_weather_kind(code: int) -> tuple[str, str]:
     # WMO weather codes -> (icon, Korean label)
     if code == 0:
-        return "clear", "맑음"
+        return "clear", "晴朗"
     if code in (1, 2):
-        return "partly", "구름조금"
+        return "partly", "多雲時晴"
     if code in (45, 48):
-        return "cloudy", "안개"
+        return "cloudy", "起霧"
     if code in (71, 73, 75, 77, 85, 86):
-        return "snow", "눈"
+        return "snow", "下雪"
     if 51 <= code <= 67 or 80 <= code <= 82:
-        return "rain", "비"
+        return "rain", "下雨"
     if code >= 95:
-        return "rain", "뇌우"
-    return "cloudy", "흐림"
+        return "rain", "雷雨"
+    return "cloudy", "陰天"
 
 
 def ev6_dust_grade(pm10: float | None, pm25: float | None) -> int | None:
@@ -1091,7 +1091,7 @@ def ev6_weather_from_response(forecast: dict, air: dict | None) -> dict:
     if kind in ("rain", "snow") and chance is not None:
         label = f"{label} {chance:.0f}%"
     elif day_kind in ("rain", "snow") and chance is not None and chance >= 30:
-        label = f"오늘 {day_label} {chance:.0f}%"  # the icon still shows the current sky
+        label = f"今日 {day_label} {chance:.0f}%"  # the icon still shows the current sky
     air_now = (air or {}).get("current", {})
     return {"kind": kind, "label": label, "temp": float(current.get("temperature_2m", 0.0)), "max": first("temperature_2m_max"),
             "min": first("temperature_2m_min"), "dust": ev6_dust_grade(air_now.get("pm10"), air_now.get("pm2_5"))}
@@ -2078,18 +2078,18 @@ class ClusterUiRenderer:
         rl.draw_triangle(rl.Vector2(cx + 15, cy + 27), rl.Vector2(cx - 17, cy + 37), rl.Vector2(cx + 17, cy + 37), glass)
 
     def _ev6_draw_weather(self, weather: dict, colors: dict, dark: bool, text) -> None:
-        # EV6 HUD patch v17: [icon] 18°  맑음 / 최고 21°  최저 12°  ● 미세먼지 좋음
+        # EV6 HUD patch v17: [icon] 18°  晴朗 / 最高 21°  最低 12°  ● 細懸浮微粒 良好
         self._ev6_draw_weather_icon(weather["kind"], 100, 272, 62, dark)
         text(f"{weather['temp']:.0f}°", 150, 272, 52, "text")
         text(weather["label"], 262, 276, 30, "text")
         line = []
         if weather.get("max") is not None and weather.get("min") is not None:
-            line.append(f"최고 {weather['max']:.0f}°  최저 {weather['min']:.0f}°")
+            line.append(f"最高 {weather['max']:.0f}°  最低 {weather['min']:.0f}°")
         text("  ".join(line), 70, 330, 22, "muted")
         if weather.get("dust") is not None:
             label, color = EV6_DUST_GRADES[weather["dust"]]
             rl.draw_circle(262, 330, 7, rl_color(color))
-            text(f"미세먼지 {label}", 278, 330, 22, "muted")
+            text(f"細懸浮微粒 {label}", 278, 330, 22, "muted")
 
     @staticmethod
     def _ev6_draw_weather_icon(kind: str, cx: float, cy: float, s: float, dark: bool) -> None:
@@ -2139,7 +2139,7 @@ class ClusterUiRenderer:
     def _ev6_park_duration_text(seconds: float, korean: bool = True) -> str:
         minutes = int(round(max(0.0, seconds) / 60.0))
         if korean:
-            return f"{minutes // 60}시간 {minutes % 60:02d}분" if minutes >= 60 else f"{minutes}분"
+            return f"{minutes // 60}小時 {minutes % 60:02d}分鐘" if minutes >= 60 else f"{minutes}分鐘"
         return f"{minutes // 60}h {minutes % 60:02d}m" if minutes >= 60 else f"{minutes}m"
 
     def _ev6_draw_park_screen(self, state: ClusterUiState) -> None:
@@ -2159,7 +2159,7 @@ class ClusterUiRenderer:
             # left: date, clock, gear
             now = time.localtime()
             if self.language == CLUSTER_LANGUAGE_KO:
-                date_text = f"{now.tm_mon}월 {now.tm_mday}일 {EV6_PARK_WEEKDAYS_KO[now.tm_wday]}요일"
+                date_text = f"{now.tm_mon}月 {now.tm_mday}日 {EV6_PARK_WEEKDAYS_KO[now.tm_wday]}"
             else:
                 date_text = time.strftime("%a, %b %d", now)
             text(date_text, 70, 92, 34, "muted")
@@ -2170,7 +2170,7 @@ class ClusterUiRenderer:
                 self._ev6_draw_weather(weather, colors, theme.is_dark, text)
                 gear_y = 400
             text("P", 70, gear_y, 64, "accent")
-            text("주차" if self.language == CLUSTER_LANGUAGE_KO else "Park", 130, gear_y + 4, 30, "muted")
+            text("停車" if self.language == CLUSTER_LANGUAGE_KO else "Park", 130, gear_y + 4, 30, "muted")
             # Use the existing vehicle decoder, never infer EV6 CAN layout from the fallback picture.
             soc = state.fuel_gauge if state.energy_gauge_label == "battery" else None
             if soc is not None:
@@ -2198,18 +2198,18 @@ class ClusterUiRenderer:
             for key, dx, dy in (("fl", -70, -34), ("fr", 70, -34), ("rl", -70, 34), ("rr", 70, 34)):
                 value = getattr(tpms, key, None) if tpms is not None else None
                 text("--" if value is None or value <= 0 else f"{value:.0f}", cx + dx, cy + dy, 30, "text", "center")
-            text("공기압 (psi)" if korean else "Tyres (psi)", cx, cy + 86, 22, "muted", "center")
+            text("胎壓 (psi)" if korean else "Tyres (psi)", cx, cy + 86, 22, "muted", "center")
 
             # right: this trip
             trip = getattr(state, "trip_report", None)
             x0, x1 = 1420, 1860
-            text("이번 주행" if korean else "This trip", x0, 70, 30, "muted")
+            text("本次行程" if korean else "This trip", x0, 70, 30, "muted")
             rows = (
-                ("거리" if korean else "Distance", format_trip_distance(trip.distance_m, self.is_metric) if trip else "--"),
-                ("시간" if korean else "Time", self._ev6_park_duration_text(trip.duration_s, korean) if trip else "--"),
-                ("평균" if korean else "Average",
+                ("距離" if korean else "Distance", format_trip_distance(trip.distance_m, self.is_metric) if trip else "--"),
+                ("小時" if korean else "Time", self._ev6_park_duration_text(trip.duration_s, korean) if trip else "--"),
+                ("平均" if korean else "Average",
                  f"{display_speed(trip.average_speed_kph, self.is_metric):.1f} {speed_unit(self.is_metric)}" if trip else "--"),
-                ("자동주행" if korean else "Automatic", f"{trip.auto_ratio_percent:.0f} %" if trip else "--"),
+                ("自動駕駛" if korean else "Automatic", f"{trip.auto_ratio_percent:.0f} %" if trip else "--"),
             )
             for i, (label, value) in enumerate(rows):
                 y = 135 + i * 78
@@ -2218,7 +2218,7 @@ class ClusterUiRenderer:
                 if i < len(rows) - 1:
                     rl.draw_line_ex(rl.Vector2(x0, y + 39), rl.Vector2(x1, y + 39), 2, rl_color(colors["line"]))
             if trip:
-                summary = (f"급가속 {trip.hard_accel_count} · 급감속 {trip.hard_brake_count} · 급코너 {trip.hard_corner_count}" if korean
+                summary = (f"急加速 {trip.hard_accel_count} · 急煞車 {trip.hard_brake_count} · 急轉彎 {trip.hard_corner_count}" if korean
                            else f"Hard accel {trip.hard_accel_count} · brake {trip.hard_brake_count} · corner {trip.hard_corner_count}")
                 text(summary, x0, 445, 24, "muted")
         finally:
@@ -2414,27 +2414,27 @@ class ClusterUiRenderer:
                 text(label, x, y, 24, "muted", "center")
             korean = self.language == CLUSTER_LANGUAGE_KO
             text("R", 70, 150, 140, "text")
-            text("후진" if korean else "Reverse", 190, 180, 34, "muted")
+            text("倒車" if korean else "Reverse", 190, 180, 34, "muted")
             speed = display_speed(abs(state.speed_kph), self.is_metric)
             text(f"{speed:.0f}", 70, 330, 84, "text")
             text(speed_unit(self.is_metric), 150 if speed < 9.5 else 190, 350, 30, "muted")
 
             x0, x1 = 1500, 1860
             if abs(steering_deg) < 5.0:
-                steer_text = "가운데" if korean else "Centre"
+                steer_text = "置中" if korean else "Centre"
             elif korean:
-                steer_text = f"{'왼쪽' if steering_deg > 0 else '오른쪽'} {abs(steering_deg):.0f}°"
+                steer_text = f"{'向左' if steering_deg > 0 else '向右'} {abs(steering_deg):.0f}°"
             else:
                 steer_text = f"{'Left' if steering_deg > 0 else 'Right'} {abs(steering_deg):.0f}°"
-            text("핸들" if korean else "Wheel", x0, 110, 28, "muted")
+            text("方向盤" if korean else "Wheel", x0, 110, 28, "muted")
             text(steer_text, x1, 110, 40, "text", "right")
             rl.draw_line_ex(rl.Vector2(x0, 150), rl.Vector2(x1, 150), 2, rl_color(colors["line"]))
-            text("후측방" if korean else "Blind spot", x0, 200, 28, "muted")
-            for i, (label, active) in enumerate((("좌" if korean else "L", left_bsd), ("우" if korean else "R", right_bsd))):
+            text("盲點偵測" if korean else "Blind spot", x0, 200, 28, "muted")
+            for i, (label, active) in enumerate((("左" if korean else "L", left_bsd), ("右" if korean else "R", right_bsd))):
                 cx = 1700 + i * 130
                 rl.draw_circle(cx, 200, 14, rl_color(warn if active else colors["line"]))
                 text(label, cx + 26, 200, 28, "text" if active else "muted")
-            text("후방 카메라와 주변을 함께 확인하세요" if korean else "Check the rear camera and surroundings",
+            text("請同時確認倒車顯影與周圍環境" if korean else "Check the rear camera and surroundings",
                  x0, 420, 24, "muted")
         finally:
             rl.rl_pop_matrix()
@@ -2643,15 +2643,15 @@ class ClusterUiRenderer:
             qualifier = '~' if track.get('held') else '?' if track['state'] != 'unknown' and not track['confirmed'] else ''
             self._draw_text_with_stroke(f"{letters[track['state']]}{qualifier}", label_x, label_y,
                                         font_size, color, (0, 0, 0), 2)
-        caption = f"신호 후보 {visible}" if self.language == CLUSTER_LANGUAGE_KO else f"SIGNAL CANDIDATES {visible}"
+        caption = f"號誌候選 {visible}" if self.language == CLUSTER_LANGUAGE_KO else f"SIGNAL CANDIDATES {visible}"
         if any(t.get('held') for t in tracks):
-            caption += " · ~ 이전 판독" if self.language == CLUSTER_LANGUAGE_KO else ' · ~ PREVIOUS'
+            caption += " · ~ 先前辨識" if self.language == CLUSTER_LANGUAGE_KO else ' · ~ PREVIOUS'
         if live_camera.is_wide:
-            caption = "신호 관찰: 일반 카메라에서 표시" if self.language == CLUSTER_LANGUAGE_KO else 'SIGNAL VIEW: ROAD CAMERA ONLY'
+            caption = "號誌觀察：僅於一般攝影機畫面顯示" if self.language == CLUSTER_LANGUAGE_KO else 'SIGNAL VIEW: ROAD CAMERA ONLY'
         from openpilot.selfdrive.carrot.signal_display import signal_display_status
         color, held, online = signal_display_status()
         result = ('?', 'R', 'G', 'R+G')[color]
-        status = ('이전 판독' if held else '판독 중' if online else '입력 대기') if self.language == CLUSTER_LANGUAGE_KO else ('PREVIOUS' if held else 'LIVE' if online else 'WAITING')
+        status = ('先前辨識' if held else '辨識中' if online else '等待輸入') if self.language == CLUSTER_LANGUAGE_KO else ('PREVIOUS' if held else 'LIVE' if online else 'WAITING')
         caption += f' | {result} {status}'
         if brake is not None:
             caption += ' | BRAKE?' if brake['state'] == 'candidate' else ' | BRK ?'
@@ -3768,6 +3768,7 @@ class ClusterUiRenderer:
 
     def _font_candidates(self) -> list[Path]:
         return [
+            Path("/usr/share/fonts/NotoSansTC-Regular.otf"),
             KAIGEN_GOTHIC_KR_BOLD_FONT_PATH,
             OPENPILOT_ADDON_FONT_DIR / "KaiGenGothicKR-Bold.ttf",
             Path(os.environ.get("WINDIR", "C:/Windows")) / "Fonts" / "malgun.ttf",
@@ -3788,6 +3789,7 @@ class ClusterUiRenderer:
             0x20A9,
             *range(0x3131, 0x3190),
             *range(0xAC00, 0xD7A4),
+            0x4e00, 0x4e09, 0x4e0b, 0x4e18, 0x4e2d, 0x4e8c, 0x4e94, 0x4eca, 0x4f4e, 0x4f7f, 0x500b, 0x5012, 0x5019, 0x504f, 0x505c, 0x5075, 0x50c5, 0x5132, 0x5148, 0x5165, 0x5168, 0x516c, 0x516d, 0x5206, 0x522a, 0x524d, 0x52a0, 0x52d5, 0x5340, 0x5373, 0x53ef, 0x53f3, 0x540c, 0x5411, 0x544a, 0x5468, 0x555f, 0x56db, 0x56de, 0x570d, 0x5747, 0x578b, 0x5831, 0x5883, 0x58d3, 0x591a, 0x5927, 0x5929, 0x5931, 0x597d, 0x5b58, 0x5b78, 0x5b89, 0x5b9a, 0x5bdf, 0x5c07, 0x5c0e, 0x5c0f, 0x5c3a, 0x5de6, 0x5dee, 0x5df2, 0x5e38, 0x5e73, 0x5e74, 0x5ea6, 0x5eab, 0x5f4e, 0x5f71, 0x5f85, 0x5f91, 0x5fae, 0x6025, 0x610f, 0x614b, 0x61c9, 0x61f8, 0x63a5, 0x6458, 0x64ec, 0x651d, 0x652f, 0x6557, 0x65b0, 0x65b9, 0x65bc, 0x65e5, 0x661f, 0x6642, 0x666e, 0x6674, 0x66f4, 0x6700, 0x6708, 0x6709, 0x6717, 0x671f, 0x672c, 0x67e5, 0x6a21, 0x6a5f, 0x6aa2, 0x6b21, 0x6b62, 0x6cd5, 0x6ce8, 0x6d6e, 0x6e1b, 0x6e2c, 0x7121, 0x715e, 0x7167, 0x72c0, 0x74b0, 0x7528, 0x756b, 0x76e4, 0x76f2, 0x76f8, 0x78ba, 0x793a, 0x79d2, 0x7a0b, 0x7acb, 0x7aef, 0x7b49, 0x7ba1, 0x7bc0, 0x7c92, 0x7cfb, 0x7d30, 0x7d71, 0x7dda, 0x7f6e, 0x80ce, 0x80fd, 0x81ea, 0x8207, 0x822a, 0x822c, 0x826f, 0x865f, 0x884c, 0x88dd, 0x8981, 0x89c0, 0x89d2, 0x8a2d, 0x8a8c, 0x8a8d, 0x8acb, 0x8b58, 0x8b66, 0x8d77, 0x8ddd, 0x8def, 0x8eca, 0x8f38, 0x8f49, 0x8fa8, 0x901a, 0x901f, 0x9023, 0x9031, 0x904b, 0x9053, 0x9060, 0x9078, 0x91cc, 0x91cd, 0x9418, 0x9593, 0x9650, 0x9664, 0x9670, 0x96e2, 0x96e8, 0x96ea, 0x96f2, 0x96f7, 0x9727, 0x975e, 0x9762, 0x986f, 0x99d5, 0x99db, 0x9ad8, 0x9ede, 0x4e09, 0x4e0b, 0x4e18, 0x4e2d, 0x4e8c, 0x4e94, 0x4eca, 0x4f4e, 0x4f7f, 0x500b, 0x5012, 0x5019, 0x504f, 0x505c, 0x5075, 0x5132, 0x5148, 0x5168, 0x516c, 0x516d, 0x5206, 0x522a, 0x524d, 0x52a0, 0x52d5, 0x5340, 0x5373, 0x53ef, 0x53f3, 0x540c, 0x5411, 0x544a, 0x5468, 0x555f, 0x56db, 0x56de, 0x570d, 0x5747, 0x578b, 0x5831, 0x5883, 0x58d3, 0x591a, 0x5927, 0x5929, 0x5931, 0x597d, 0x5b58, 0x5b78, 0x5b89, 0x5b9a, 0x5c0e, 0x5c0f, 0x5c3a, 0x5de6, 0x5dee, 0x5df2, 0x5e38, 0x5e73, 0x5e74, 0x5ea6, 0x5eab, 0x5f4e, 0x5f71, 0x5f85, 0x5f91, 0x5fae, 0x6025, 0x614b, 0x61c9, 0x61f8, 0x63a5, 0x6458, 0x652f, 0x6557, 0x65b0, 0x65b9, 0x65e5, 0x661f, 0x6642, 0x666e, 0x6674, 0x66f4, 0x6700, 0x6708, 0x6709, 0x6717, 0x671f, 0x672c, 0x67e5, 0x6a21, 0x6aa2, 0x6b21, 0x6cd5, 0x6d6e, 0x6e1b, 0x6e2c, 0x7121, 0x715e, 0x7167, 0x72c0, 0x74b0, 0x7528, 0x76e4, 0x76f2, 0x76f8, 0x78ba, 0x79d2, 0x7a0b, 0x7acb, 0x7aef, 0x7b49, 0x7ba1, 0x7bc0, 0x7c92, 0x7cfb, 0x7d30, 0x7d71, 0x7dda, 0x7f6e, 0x80ce, 0x80fd, 0x81ea, 0x8207, 0x822a, 0x822c, 0x826f, 0x865f, 0x884c, 0x88dd, 0x8981, 0x89d2, 0x8a2d, 0x8a8c, 0x8a8d, 0x8acb, 0x8b58, 0x8b66, 0x8d77, 0x8ddd, 0x8def, 0x8eca, 0x8f49, 0x8fa8, 0x901a, 0x901f, 0x9023, 0x9031, 0x904b, 0x9053, 0x9060, 0x9078, 0x91cc, 0x91cd, 0x9418, 0x9593, 0x9650, 0x9664, 0x9670, 0x96e2, 0x96e8, 0x96ea, 0x96f2, 0x96f7, 0x9727, 0x975e, 0x986f, 0x99d5, 0x99db, 0x9ad8, 0x9ede,
         )
 
     def _load_vehicle_model(self) -> None:
@@ -8458,7 +8460,7 @@ class ClusterUiRenderer:
             value = str(int(round(display_speed(state.cruise_override_kph, self.is_metric))))
             color = GREEN if state.cruise_override_color_mode == 1 else (196, 160, 255) if state.cruise_override_color_mode == 3 else AMBER
         elif state.longitudinal_plan_should_stop and state.speed_kph > 3.0:
-            label = "정지 예정" if self.language == CLUSTER_LANGUAGE_KO else "STOP"
+            label = "即將停止" if self.language == CLUSTER_LANGUAGE_KO else "STOP"
         if not label:
             return
         x, y, h = 140.0, 168.0, 40.0
@@ -8496,17 +8498,17 @@ class ClusterUiRenderer:
         camera_m = speed.sdi_distance_m
         if camera_m is not None and 0 < camera_m <= CLEAN_CAMERA_SHOW_M and (speed.sdi_speed_limit_kph or 0) > 0:
             over = state.speed_kph - speed.sdi_speed_limit_kph
-            label = "카메라" if self.language == CLUSTER_LANGUAGE_KO else "CAM"
+            label = "測速照相" if self.language == CLUSTER_LANGUAGE_KO else "CAM"
             value = self._clean_distance_text(camera_m)
             color = RED if over >= CLEAN_SPEED_OVER_RED_KPH else AMBER if over > 0 else BLUE
             progress = 1.0 - camera_m / CLEAN_CAMERA_SHOW_M
         elif speed.section_active and (speed.section_remaining_distance_m or 0) > 0:
             limit = speed.section_speed_limit_kph or 0
             average = speed.section_average_kph or 0.0
-            label = "구간" if self.language == CLUSTER_LANGUAGE_KO else "SECTION"
+            label = "區間" if self.language == CLUSTER_LANGUAGE_KO else "SECTION"
             value = self._clean_distance_text(speed.section_remaining_distance_m)
             if average > 0.0:
-                sub = f"평균 {average:.0f}" if self.language == CLUSTER_LANGUAGE_KO else f"avg {average:.0f}"
+                sub = f"平均 {average:.0f}" if self.language == CLUSTER_LANGUAGE_KO else f"avg {average:.0f}"
             color = RED if limit and average >= limit + CLEAN_SPEED_OVER_RED_KPH else AMBER if limit and average > limit else None
             progress = speed.section_progress or 0.0
         else:
@@ -8551,7 +8553,7 @@ class ClusterUiRenderer:
         accel = 0.0 if abs(state.accel_mps2) < 0.005 else state.accel_mps2
         accel_color = GREEN if accel > 0 else RED if accel < 0 else theme.muted
         self._draw_clean_bar(SIDE_GAUGE_LEFT_CENTER_X, accel / MAX_ACCEL_MPS2, accel_color, f"{accel:+.2f}",
-                             "가속" if ko else "ACCEL")
+                             "加速" if ko else "ACCEL")
         if (
             state.steering_output is not None
             and state.steering_output_normalized is not None
@@ -8565,7 +8567,7 @@ class ClusterUiRenderer:
                 value_text = f"{normalized * 100.0:+.0f}%" if abs(value) > 999.0 else f"{value:+.0f}"
             color = BLUE if normalized > 0 else AMBER if normalized < 0 else theme.muted
             self._draw_clean_bar(SIDE_GAUGE_LEFT_CENTER_X + SIDE_GAUGE_COLUMN_GAP, normalized, color, value_text,
-                                 "조향" if ko else "STEER")
+                                 "轉向" if ko else "STEER")
 
     def _draw_clean_tpms(self, state: ClusterUiState) -> None:
         tpms = state.tpms
