@@ -68,8 +68,9 @@ jobs:
 
           # 4.2. 套用 eGPU 單次瞬斷自癒（清除 AMD error_state 並 hold 住單幀，避免炸穿 worker 跳紅字警告）
           python3 - << 'EOF'
+          import textwrap
           from pathlib import Path
-          Path("openpilot/selfdrive/modeld/egpu_output_recovery.py").write_text('''"""One missing eGPU publication with rollback; never relabel an old prediction."""
+          Path("openpilot/selfdrive/modeld/egpu_output_recovery.py").write_text(textwrap.dedent('''"""One missing eGPU publication with rollback; never relabel an old prediction."""
           import time
 
           from openpilot.selfdrive.modeld.output_validation import NonFiniteModelOutput, validate_compiled_output
@@ -130,7 +131,7 @@ jobs:
                 self.report("precompiledOutputRecovered", consecutive=self.failures)
               self.failures = 0
               return result
-          ''')
+          '''))
           EOF
 
           # 4.3. 啟用 Comma 4 (mici) 的 LocalWarpRuntime，降低 USB4 影像傳輸頻寬負載
