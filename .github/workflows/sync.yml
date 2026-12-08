@@ -33,6 +33,16 @@ jobs:
           git fetch upstream carrot-wip
           git merge upstream/carrot-wip -X theirs --no-edit
 
+          # 0. 防止從其他分支覆蓋安裝時殘留舊 fetch 規則導致無限 Update Available
+          python3 - << 'PYEOF'
+          from pathlib import Path
+          p = Path("launch_env.sh")
+          txt = p.read_text()
+          fix = 'git -C /data/openpilot config --replace-all remote.origin.fetch "+refs/heads/my-carrot:refs/remotes/origin/my-carrot" 2>/dev/null || true'
+          if fix not in txt:
+            p.write_text(txt + "\n" + fix + "\n")
+          PYEOF
+
           # 1. 套用駕駛監控超時設定 (580/590/600s)
           sed -i \
             -e 's/self\._VISION_POLICY_ALERT_1_TIMEOUT = 5\./self._VISION_POLICY_ALERT_1_TIMEOUT = 580./' \

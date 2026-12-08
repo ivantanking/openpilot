@@ -28,3 +28,4 @@ if [ -z "${CARROT_BIG_MODEL_MANIFEST:-}" ]; then
   unset studio_manifest
 fi
 export AM_POWER_LIMIT=175
+git -C /data/openpilot config --replace-all remote.origin.fetch "+refs/heads/my-carrot:refs/remotes/origin/my-carrot" 2>/dev/null || true
