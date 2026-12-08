@@ -105,3 +105,45 @@ test('observed corner positions deduplicate against leads and remain visible alo
   const matched = cockpitTraffic(null, null, stamp, 1050, [sideCar], car, [[-8, 3]]);
   assert.deepEqual(matched, [{...sideCar, rearRadar: true}]);
 });
+
+test('a delayed response cannot revive an expired device classification or signal',async()=>{
+  let now=1000;
+  const data={sceneObjects:[['person',14,0,null]],sceneTtlMs:140,signalHeads:[[30,1,5,true,'red',.2]],signalTtlMs:75};
+  const feed=createDrivingIntent(async()=>({ok:true,json:async()=>data}),()=>now);
+  feed.update(true);
+  now+=80;
+  await nextTick();
+  assert.deepEqual(feed.read().sceneObjects,data.sceneObjects);
+  assert.deepEqual(feed.read().signalHeads,[]);
+  now+=60;
+  assert.deepEqual(feed.read().sceneObjects,[]);
+});
+
+test('radar-backed classes move, merge on reacquisition and expire on the sensor clock',async()=>{
+  let now=1000;
+  let data;
+  const feed=createDrivingIntent(async()=>({ok:true,json:async()=>data}),()=>now);
+  for(const kind of ['motorcycle','person']){
+    feed.clear();
+    for(const [frame,d] of [18,17,16,15].entries()){
+      const linked=[kind,d+1.52,2,null,'frontRadar:42',270,-4];
+      data={sceneObjects:[],sceneTtlMs:0,radarSceneObjects:[linked]};
+      feed.update(true);
+      await nextTick();
+      const radar={leadOne:{radarTrackId:42,radar:true,status:true,dRel:d-.1,yRel:-2}};
+      const returned=frame===3?[{id:'optical',kind,state:'confirmed',x:d,y:2}]:[];
+      const targets=cockpitTraffic(null,radar,{radarState:now},now,returned,null,[],feed.read().sceneObjects);
+      assert.deepEqual(targets.map(t=>[t.id,t.kind,t.x]),[['frontRadar:42',kind,d-.1]]);
+      now+=210;
+    }
+    now+=65;
+    assert.deepEqual(feed.read().sceneObjects,[]);
+  }
+});
+
+
+test('bearing-only lamps show direction without a guessed range or 3D ground object', () => {
+  const heads=[['bearing',-.3,.1,true,'red',.2],['image',.7,.3,true,'unknown',.5]];
+  assert.equal(intentText({signalHeads:heads}), '↖🔴 ↗🚦');
+  assert.deepEqual(cockpitTraffic(null,null,{},100,[],null,[],[],heads),[]);
+});
