@@ -57,10 +57,15 @@ jobs:
           # 3. 套用姿態遺失容錯 (vipc_dropped_frames < 3)
           sed -i 's/vipc_dropped_frames < 1/vipc_dropped_frames < 3/g' openpilot/selfdrive/modeld/fill_model_msg.py
 
+          # 3.5 放寬 eGPU 單幀推理逾時至 2.5 秒並開機停用 USB 自動休眠
+          sed -i 's/INFERENCE_TIMEOUT = 1.0/INFERENCE_TIMEOUT = 2.5/' openpilot/selfdrive/modeld/sunny_runner.py
+          grep -q 'power/autosuspend' launch_env.sh || echo 'sudo sh -c '\''for f in /sys/bus/usb/devices/*/power/control; do echo on > "$f" 2>/dev/null; done; for f in /sys/bus/usb/devices/*/power/autosuspend; do echo -1 > "$f" 2>/dev/null; done'\'' 2>/dev/null || true' >> launch_env.sh
+
           # 4. 套用 eGPU 背景自動恢復修正（納入 AMD failed with 1 與下調 Comma 4 記憶體門檻至 1050MB）
           python3 - << 'EOF'
           from pathlib import Path
-          p = Path("openpilot/selfdrive/modeld/egpu_recovery.py")
+          p = Path("openpilot/selfdrive/modeld/egpu_recovery.py \
+            openpilot/selfdrive/modeld/sunny_runner.py")
           text = p.read_text()
 
           t1 = "(isinstance(error, TimeoutError) and str(error) == 'precompiled eGPU worker timed out'))"

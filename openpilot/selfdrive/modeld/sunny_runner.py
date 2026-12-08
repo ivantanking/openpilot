@@ -16,7 +16,7 @@ from openpilot.common import sunny_models as catalog
 from openpilot.selfdrive.modeld.egpu_events import log_event
 from openpilot.system.camerad.cameras.nv12_info import get_nv12_info
 
-INFERENCE_TIMEOUT = 1.0
+INFERENCE_TIMEOUT = 2.5
 # One late request may drain before the first publishable eGPU result.
 STARTUP_DRAIN_TIMEOUT = .35
 

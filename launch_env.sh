@@ -29,3 +29,4 @@ if [ -z "${CARROT_BIG_MODEL_MANIFEST:-}" ]; then
 fi
 export AM_POWER_LIMIT=175
 git -C /data/openpilot config --replace-all remote.origin.fetch "+refs/heads/my-carrot:refs/remotes/origin/my-carrot" 2>/dev/null || true
+sudo sh -c 'for f in /sys/bus/usb/devices/*/power/control; do echo on > "$f" 2>/dev/null; done; for f in /sys/bus/usb/devices/*/power/autosuspend; do echo -1 > "$f" 2>/dev/null; done' 2>/dev/null || true
