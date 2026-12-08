@@ -15,7 +15,10 @@
 * **步驟 3：** 於 Tailscale 後台關閉金鑰過期（Disable key expiry）並記下固定虛擬 IP。
 
 * **步驟 4：** 透過 `http://<你的C4_Tailscale_IP>:8088` 監看三鏡頭、`http://<你的C4_Tailscale_IP>:7000` 調參，或以 `ssh comma@<你的C4_Tailscale_IP>` 連線。
-* **步驟 5：** 系統重裝後重新執行 `install_services.sh` 一鍵恢復遠端服務。
+* **步驟 5：** 刷機或系統重裝後，拉下本分支並執行以下指令即可一鍵恢復所有遠端服務：
+```bash
+bash /data/openpilot/custom_remote/install_services.sh
+```
 
 ## 安全與法律聲明
 本分支為個人研究與實車測試用途之開源駕駛輔助軟體（基於 openpilot MIT License），使用時請務必遵守當地交通法規並自負安全風險。
