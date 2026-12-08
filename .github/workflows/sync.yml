@@ -14,7 +14,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout my-carrot
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
         with:
           ref: my-carrot
           fetch-depth: 0
@@ -194,7 +194,7 @@ jobs:
           EOF
 
           # 將所有客製化檔案加入暫存並建立 Commit
-          git add \
+          for f in \
             README.md \
             launch_env.sh \
             openpilot/selfdrive/modeld/fill_model_msg.py \
@@ -208,7 +208,9 @@ jobs:
             openpilot/selfdrive/carrot/cluster/cluster_display.py \
             openpilot/selfdrive/carrot/cluster/cluster_git_status.py \
             openpilot/selfdrive/carrot/cluster/cluster_renderer.py \
-            openpilot/selfdrive/carrot/cluster/render_gear_screens.py
+            openpilot/selfdrive/carrot/cluster/render_gear_screens.py; do
+            [ -f "$f" ] && git add "$f"
+          done
           if ! git diff --cached --quiet; then
             git commit -m "Auto-apply custom patches and README (DM timeout, 155W eGPU, pose drop, eGPU recovery)"
           fi
