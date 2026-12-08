@@ -51,8 +51,9 @@ jobs:
             openpilot/selfdrive/monitoring/policy.py
 
           # 2. 套用 155W eGPU 功耗限制（launch_env.sh 與 egpu_power.py 同步設定）
-          grep -qxF 'export AM_POWER_LIMIT=100' launch_env.sh || echo 'export AM_POWER_LIMIT=100' >> launch_env.sh
-          sed -i "s/'AM_POWER_LIMIT': '150'/'AM_POWER_LIMIT': '100'/g" openpilot/selfdrive/modeld/egpu_power.py
+          grep -qxF 'export AM_POWER_LIMIT=130' launch_env.sh || echo 'export AM_POWER_LIMIT=130' >> launch_env.sh
+          grep -qxF 'export AM_PERF_LEVEL=high' launch_env.sh || echo 'export AM_PERF_LEVEL=high' >> launch_env.sh
+          sed -i "s/'AM_POWER_LIMIT': '150'/'AM_POWER_LIMIT': '130'/g" openpilot/selfdrive/modeld/egpu_power.py
 
           # 3. 套用姿態遺失容錯 (vipc_dropped_frames < 3)
           sed -i 's/vipc_dropped_frames < 1/vipc_dropped_frames < 3/g' openpilot/selfdrive/modeld/fill_model_msg.py
