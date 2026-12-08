@@ -42,7 +42,10 @@ def retryable(error, manifest):
   # Integrity, contract, numerical and unknown driver errors remain rejected.
   return (gpu_transport_failure(str(error)) or gpu_usb_link_failure(str(error), manifest) or
           (isinstance(error, TimeoutError) and str(error) == 'precompiled eGPU worker timed out') or
-          'RuntimeError: AMD failed with 1' in str(error))
+          'RuntimeError: AMD failed with 1' in str(error) or
+          'sunnypilot model response timed out' in str(error) or
+          'sunnypilot eGPU startup inference timed out' in str(error) or
+          'AMD runtime error during sunnypilot warmup' in str(error))
 
 
 def retryable_preparation(error, manifest):

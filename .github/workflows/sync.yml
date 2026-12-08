@@ -64,7 +64,7 @@ jobs:
           text = p.read_text()
 
           t1 = "(isinstance(error, TimeoutError) and str(error) == 'precompiled eGPU worker timed out'))"
-          r1 = "(isinstance(error, TimeoutError) and str(error) == 'precompiled eGPU worker timed out') or\n          'RuntimeError: AMD failed with 1' in str(error))"
+          r1 = "(isinstance(error, TimeoutError) and str(error) == 'precompiled eGPU worker timed out') or\n          'RuntimeError: AMD failed with 1' in str(error) or\n          'sunnypilot model response timed out' in str(error) or\n          'sunnypilot eGPU startup inference timed out' in str(error) or\n          'AMD runtime error during sunnypilot warmup' in str(error))"
           if t1 in text and "RuntimeError: AMD failed with 1" not in text:
             text = text.replace(t1, r1, 1)
 
