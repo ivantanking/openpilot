@@ -3,19 +3,19 @@
 - **最近自動同步時間：** 2026-12-08 15:30:00 (台灣時間)
 - **目前同步上游版本：** `3bd2201c1`
 
-本倉庫基於 TonyBinheWu/sunnypilot (`carrot-wip`) 持續透過 GitHub Actions 每 2 小時自動同步上游更新，並自動套用針對 **Comma 4 (`mici`) + Chestnut eGPU + 2020 Lexus ES300h** 的專屬最佳化補丁。
-
-詳細的補丁項目（包含 eGPU 功耗上限調整、背景自動恢復、視覺丟幀容錯、駕駛監控超時放寬及遠端控制整合）請參考網頁中的完整程式碼區塊進行操作。
-
----
+（詳細的 eGPU 功耗、背景恢復、視覺丟幀、駕駛監控及遠端工具客製化對照表格請見 [README.md 原始檔案](/data/openpilot/README.md)）
 
 ## 安裝與更新方式
-
 * **快速安裝短網址（Comma 3 / 3X / 4）：** `is.gd/ivanc4`
 * **完整安裝網址：** `installer.comma.ai/ivantanking/my-carrot`
-* **上游版本與完整中文說明：** 每 2 小時自動同步 `TonyBinheWu/sunnypilot` (`carrot-wip`) 的繁體中文介面與各項在地化功能。
 
----
-## 遠端控制與三鏡頭即時監看設定指南（免月費 / 免公網 IP）
+## 遠端控制與三鏡頭即時監看設定（免月費 / 免公網 IP）
+* **步驟 1：** 前往 Tailscale 官網或 App Store 下載並登入帳號。
+* **步驟 2：** 在 Comma 4 執行 `/data/openpilot/custom_remote/install_services.sh` 安裝背景服務與綁定 QR Code。
+* **步驟 3：** 於 Tailscale 後台關閉金鑰過期（Disable key expiry）並記下固定虛擬 IP。
 
-本分支內建 `custom_remote/` 遠端管理工具，透過 **Tailscale 虛擬內網穿透**，無論車機連接任何 Wi-Fi 或行動熱點，皆可從手機或電腦直連 Comma 4。完整 5 步驟設定與安全聲明詳細內容請參閱對應的程式碼區塊。
+* **步驟 4：** 透過 `http://<你的C4_Tailscale_IP>:8088` 監看三鏡頭、`http://<你的C4_Tailscale_IP>:7000` 調參，或以 `ssh comma@<你的C4_Tailscale_IP>` 連線。
+* **步驟 5：** 系統重裝後重新執行 `install_services.sh` 一鍵恢復遠端服務。
+
+## 安全與法律聲明
+本分支為個人研究與實車測試用途之開源駕駛輔助軟體（基於 openpilot MIT License），使用時請務必遵守當地交通法規並自負安全風險。
