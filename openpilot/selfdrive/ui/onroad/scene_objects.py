@@ -67,7 +67,7 @@ def create_detector(*, compact=False):
     cpu = YoloDetector(side=ROAD_INPUT, adapt_to_budget=True) if compact else YoloDetector()
   except Exception as exc:  # ONNX Runtime has independent native load/graph exception types.
     logging.getLogger(__name__).warning('YOLOX unavailable; using EfficientDet: %s', exc)
-    return RoadDetector()
+    return RoadDetector(threads=1 if compact else 2)
   if not Path('/TICI').exists():
     return cpu
   from openpilot.selfdrive.ui.onroad.scene_chestnut import AutoDetector
@@ -75,7 +75,9 @@ def create_detector(*, compact=False):
 
 
 class RoadDetector:
-  def __init__(self):
+  last_backend = "efficientdet-cpu"
+
+  def __init__(self, threads=2):
     self.anchors = anchors()
     try:
       from ai_edge_litert.interpreter import Interpreter
@@ -83,10 +85,10 @@ class RoadDetector:
       import cv2
 
       self.interpreter = None
-      cv2.setNumThreads(2)
+      cv2.setNumThreads(threads)
       self.net = cv2.dnn.readNetFromTFLite(np.fromfile(MODEL, dtype=np.uint8))
     else:
-      self.interpreter = Interpreter(model_path=str(MODEL), num_threads=2)
+      self.interpreter = Interpreter(model_path=str(MODEL), num_threads=threads)
       self.interpreter.allocate_tensors()
       self.input_index = self.interpreter.get_input_details()[0]['index']
       outputs = {info['name']: info['index'] for info in self.interpreter.get_output_details()}
@@ -256,6 +258,8 @@ class LensFrame:
   standstill: bool = False
   paint_masks: tuple = ()
   signal_boxes: tuple = ()
+  image_detections: int = 0
+  signal_count: int = 0
 
 
 def resized_bgr(buf, width, height, crop=None):
@@ -385,6 +389,8 @@ class Lens:
     unscored, pending_bodies = set(), set()
     detect_frame = getattr(detector, 'detect_frame', None)
     detections = detect_frame(frame) if detect_frame else detector.detect(frame.image)
+    frame.image_detections = len(detections)
+    frame.signal_count = sum(kind == "traffic light" for kind, _ in detections)
     if self.signal_tracker is not None:
       frame.signal_boxes = tuple(box for kind, box in detections if kind == 'traffic light')
       frame.signals = self.signal_tracker.update(frame, frame.signal_boxes)
@@ -485,6 +491,16 @@ def combine(observations):
   return packet
 
 
+def detector_observation(frame, backend, ground_count):
+  from openpilot.cereal import log
+  event = log.Event.new_message(logMonoTime=time.monotonic_ns(), valid=True)
+  trace = event.init('sceneDetectorFrame')
+  trace.lens, trace.frameId, trace.exposureBootNanos = frame.name, frame.frame, frame.boot_eof
+  trace.backend = backend
+  trace.imageDetections, trace.signalBoxes, trace.groundObjects = frame.image_detections, frame.signal_count, ground_count
+  return event
+
+
 def cluster_observations(packet, now, boot):
   from openpilot.cereal import log
   packet = visible_packet(packet, now, boot).copy()
@@ -496,6 +512,21 @@ def cluster_observations(packet, now, boot):
     scene.objects = [dict(kind=kind, forward=d, right=y) for kind, d, y, *_ in packet['objects'][:24]
                      if kind in DISPLAY_CLASSES and 1 <= d <= 65 and abs(y) <= 18]
   return event
+
+
+class SceneCpuBudget:
+  def __init__(self, cores):
+    self.cores = tuple(cores)
+    self.resume_after = 0.
+
+  def available(self, usage, sample_time, now):
+    # hardwared samples CPU at 2 Hz. Check the cores this worker can actually use.
+    if not self.cores or max(self.cores) >= len(usage) or not 0 <= now - sample_time < 1.5:
+      return False
+    if sum(usage[c] for c in self.cores) >= 93 * len(self.cores):
+      self.resume_after = now + 2.
+      return False
+    return now >= self.resume_after
 
 
 def main():
@@ -515,10 +546,12 @@ def main():
     os.sched_setaffinity(0, cores)
   cv2.setNumThreads(1)
   compact = HARDWARE.get_device_type() == 'mici'
+  budget = SceneCpuBudget(cores or os.sched_getaffinity(0)) if compact else None
   detector, subtypes, junction, occupancy = create_detector(compact=compact), AsyncBodies(), JunctionView(), SceneOccupancy()
   services = ['liveCalibration', 'deviceState', 'roadCameraState', 'wideRoadCameraState',
               'carState', 'livePose', 'gpsLocation', 'gpsLocationExternal']
   sm = messaging.SubMaster(services + (['modelV2'] if compact else []))
+  detector_pub = messaging.PubMaster(["sceneDetectorFrame"])
   display_pub, params, next_cluster_check = None, Params(), 0.
   lenses = [Lens(name, VisionIpcClient('camerad', stream, True), subtypes, signals=compact)
             for name, stream in (('road', VisionStreamType.VISION_STREAM_ROAD), ('wide', VisionStreamType.VISION_STREAM_WIDE_ROAD))]
@@ -543,6 +576,11 @@ def main():
     observations = []
     backends = {}
     for lens in lenses:
+      if budget is not None:
+        sm.update(0)
+        if not sm.valid['deviceState'] or not budget.available(sm['deviceState'].cpuUsagePercent,
+                                                              sm.logMonoTime['deviceState'] * 1e-9, time.monotonic()):
+          break
       # Acquire at dispatch. A slow ROAD inference must not age the WIDE
       # image in a queue. combine() still pairs exposures within 80 ms.
       frame = lens.capture(sm, occupancy)
@@ -551,8 +589,10 @@ def main():
       if camera_clock() - frame.boot_eof * 1e-9 >= .65:
         continue
       paint_model = sm['modelV2'] if compact and frame.name == 'road' and sm.valid['modelV2'] and sm.alive['modelV2'] else None
-      observations.append((frame, *lens.classify(frame, detector)))
-      backends[frame.name] = getattr(detector, 'last_backend', 'cpu')
+      tracks, unplaced = lens.classify(frame, detector)
+      observations.append((frame, tracks, unplaced))
+      backends[frame.name] = getattr(detector, 'last_backend', 'unknown')
+      detector_pub.send('sceneDetectorFrame', detector_observation(frame, backends[frame.name], len(tracks)))
       packet = combine(observations)
       packet['detectorBackends'] = {name: backends[name] for name in packet['sources']}
       if compact:
