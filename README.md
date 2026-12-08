@@ -7,7 +7,7 @@
 
 | 項目 | 修改檔案 | 調整內容與實車用途 |
 | :--- | :--- | :--- |
-| **eGPU 功耗上限調整** | `launch_env.sh`<br>`openpilot/selfdrive/modeld/egpu_power.py` | 將預設 `AM_POWER_LIMIT` 由 `150` 調整為 **`175`**，提升 Chestnut + AMD RDNA 4 (`gfx1200`) 啟動與高負載穩定度。 |
+| **eGPU 功耗上限調整** | `launch_env.sh`<br>`openpilot/selfdrive/modeld/egpu_power.py` | 將預設 `AM_POWER_LIMIT` 由 `150` 調整為 **`155`**，提升 Chestnut + AMD RDNA 4 (`gfx1200`) 啟動與高負載穩定度。 |
 | **eGPU 背景自動恢復** | `openpilot/selfdrive/modeld/egpu_recovery.py` | 將 `AMD failed with 1` 與新版 `sunnypilot` 推理/熱機逾時納入可重試清單，並針對 Comma 4 將記憶體門檻下調至 **`1050 MB`**，避免單次瞬斷永久退回內建模型。 |
 | **視覺丟幀容錯放寬** | `openpilot/selfdrive/modeld/fill_model_msg.py` | 將 `vipc_dropped_frames` 容錯門檻由 `< 1` 放寬至 **`< 3`**，減少瞬間排程抖動造成的誤判退出。 |
 | **駕駛監控超時放寬** | `openpilot/selfdrive/monitoring/policy.py` | 調整視覺監控告警超時為 **`580s / 590s / 600s`**，減少長途行駛誤報干擾。 |

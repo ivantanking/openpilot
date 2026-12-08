@@ -50,9 +50,9 @@ jobs:
             -e 's/self\._VISION_POLICY_ALERT_3_TIMEOUT = 13\./self._VISION_POLICY_ALERT_3_TIMEOUT = 600./' \
             openpilot/selfdrive/monitoring/policy.py
 
-          # 2. 套用 175W eGPU 功耗限制（launch_env.sh 與 egpu_power.py 同步設定）
-          grep -qxF 'export AM_POWER_LIMIT=175' launch_env.sh || echo 'export AM_POWER_LIMIT=175' >> launch_env.sh
-          sed -i "s/'AM_POWER_LIMIT': '150'/'AM_POWER_LIMIT': '175'/g" openpilot/selfdrive/modeld/egpu_power.py
+          # 2. 套用 155W eGPU 功耗限制（launch_env.sh 與 egpu_power.py 同步設定）
+          grep -qxF 'export AM_POWER_LIMIT=155' launch_env.sh || echo 'export AM_POWER_LIMIT=155' >> launch_env.sh
+          sed -i "s/'AM_POWER_LIMIT': '150'/'AM_POWER_LIMIT': '155'/g" openpilot/selfdrive/modeld/egpu_power.py
 
           # 3. 套用姿態遺失容錯 (vipc_dropped_frames < 3)
           sed -i 's/vipc_dropped_frames < 1/vipc_dropped_frames < 3/g' openpilot/selfdrive/modeld/fill_model_msg.py
@@ -210,7 +210,7 @@ jobs:
             openpilot/selfdrive/carrot/cluster/cluster_renderer.py \
             openpilot/selfdrive/carrot/cluster/render_gear_screens.py
           if ! git diff --cached --quiet; then
-            git commit -m "Auto-apply custom patches and README (DM timeout, 175W eGPU, pose drop, eGPU recovery)"
+            git commit -m "Auto-apply custom patches and README (DM timeout, 155W eGPU, pose drop, eGPU recovery)"
           fi
 
           # 正常推送回您的 my-carrot 分支（不使用 --force，保持歷史連續）
