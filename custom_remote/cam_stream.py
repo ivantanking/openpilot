@@ -38,7 +38,7 @@ def v_loop():
     low_cnt, pd_obj = 0, None
     try:
         import cereal.messaging as messaging
-        sm = messaging.SubMaster(["peripheralState"])
+        sm = messaging.SubMaster(["peripheralState", "deviceState"])
     except Exception:
         sm = None
     while True:
@@ -66,7 +66,8 @@ def v_loop():
                 pd_obj = None
         if found > 0.0:
             latest_v = found
-            if low_v > 0 and found < low_v:
+            is_onroad = bool(sm and sm.alive["deviceState"] and sm["deviceState"].started)
+            if not is_onroad and low_v > 0 and found < low_v:
                 low_cnt += 1
                 if low_cnt >= 6:
                     subprocess.Popen(["sudo", "poweroff"])
