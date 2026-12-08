@@ -68,7 +68,8 @@ def touch_cam():
             spawned_proc = subprocess.Popen(["/data/openpilot/openpilot/system/camerad/camerad"], cwd="/data/openpilot/openpilot", stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
             time.sleep(2.2)
         if spawned_proc is not None:
-            sleep_timer = threading.Timer(sleep_sec + 1.0, sleep_cam); sleep_timer.start()
+            sleep_timer = threading.Timer(sleep_sec + 1.0, sleep_cam)
+            sleep_timer.start()
 def grab_jpg(cam="road", lv="2", full=False):
     touch_cam()
     c = VisionIpcClient("camerad", STREAMS.get(cam, VisionStreamType.VISION_STREAM_ROAD), True)
@@ -115,7 +116,6 @@ fetch("/lowv").then(function(r){return r.json()}).then(function(d){document.getE
 setInterval(function(){fetch("/v").then(function(r){return r.json()}).then(function(d){var b=document.getElementById("bat");if(d.v>1){b.innerText="🔋 "+d.v.toFixed(2)+"V";b.style.color=d.v>=11.8?"#30d158":(d.v>=11.5?"#ff9f0a":"#ff453a")}})},3000);
 tick();
 </script></body></html>'''
-
 class H(BaseHTTPRequestHandler):
     def log_message(self, *a): pass
     def do_GET(self):
