@@ -27,6 +27,6 @@ if [ -z "${CARROT_BIG_MODEL_MANIFEST:-}" ]; then
   if [ -n "$studio_manifest" ]; then export CARROT_BIG_MODEL_MANIFEST="$studio_manifest"; fi
   unset studio_manifest
 fi
-export AM_POWER_LIMIT=155
+export AM_POWER_LIMIT=100
 git -C /data/openpilot config --replace-all remote.origin.fetch "+refs/heads/my-carrot:refs/remotes/origin/my-carrot" 2>/dev/null || true
 sudo sh -c 'for f in /sys/bus/usb/devices/*/power/control; do echo on > "$f" 2>/dev/null; done; for f in /sys/bus/usb/devices/*/power/autosuspend; do echo -1 > "$f" 2>/dev/null; done' 2>/dev/null || true
