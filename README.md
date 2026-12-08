@@ -3,7 +3,16 @@
 - **最近自動同步時間：** 2026-12-08 15:30:00 (台灣時間)
 - **目前同步上游版本：** `3bd2201c1`
 
-（詳細的 eGPU 功耗、背景恢復、視覺丟幀、駕駛監控及遠端工具客製化對照表格請見 [README.md 原始檔案](/data/openpilot/README.md)）
+本倉庫（`ivantanking/openpilot` · `my-carrot`）基於 TonyBinheWu/sunnypilot (`carrot-wip`) 持續透過 GitHub Actions 每 2 小時自動同步上游更新，並自動套用針對 **Comma 4 (`mici`) + Chestnut eGPU + 2020 Lexus ES300h** 實車驗證的專屬最佳化補丁：
+
+| 項目 | 修改檔案 | 調整內容與實車用途 |
+| :--- | :--- | :--- |
+| **eGPU 功耗上限調整** | `launch_env.sh`<br>`openpilot/selfdrive/modeld/egpu_power.py` | 將預設 `AM_POWER_LIMIT` 由 `150` 調整為 **`175`**，提升 Chestnut + AMD RDNA 4 (`gfx1200`) 啟動與高負載穩定度。 |
+| **eGPU 背景自動恢復** | `openpilot/selfdrive/modeld/egpu_recovery.py` | 將 `RuntimeError: AMD failed with 1` 納入可重試清單，並針對 Comma 4 將記憶體門檻下調至 **`1050 MB`**，避免單次瞬斷永久退回內建模型。 |
+| **視覺丟幀容錯放寬** | `openpilot/selfdrive/modeld/fill_model_msg.py` | 將 `vipc_dropped_frames` 容錯門檻由 `< 1` 放寬至 **`< 3`**，減少瞬間排程抖動造成的誤判退出。 |
+| **駕駛監控超時放寬** | `openpilot/selfdrive/monitoring/policy.py` | 調整視覺監控告警超時為 **`580s / 590s / 600s`**，減少長途行駛誤報干擾。 |
+| **防無限更新自癒** | `launch_env.sh` | 開機自動清理殘留的舊分支 `remote.origin.fetch` 規則，防止覆蓋安裝後無限跳出 `Update Available`。 |
+| **遠端控制與即時監看** | `custom_remote/cam_stream.py`<br>`custom_remote/install_services.sh` | 整合 Tailscale 內網穿透與三鏡頭網頁串流（支援夜視增亮、本地高畫質截圖、12V 電瓶電壓、低壓保護與遠端重啟/關機）。 |
 
 ## 安裝與更新方式
 * **快速安裝短網址（Comma 3 / 3X / 4）：** `is.gd/ivanc4`
