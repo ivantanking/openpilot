@@ -1,0 +1,149 @@
+"""Display-only continuity of an observed road user on a measured radar track."""
+from collections import Counter, deque
+from dataclasses import dataclass
+from math import isfinite
+
+from openpilot.common.forced_offroad import fresh
+from openpilot.selfdrive.controls.radar_constants import RADAR_TO_CAMERA
+from openpilot.selfdrive.ui.driving_intent import CLIPPED_CORNER_MAX_M
+
+HOLD = 2.0  # Seconds since camera exposure, never renewed by radar alone.
+RADAR_AGE = .35
+KINDS = ('motorcycle', 'person', 'bicycle', 'car', 'van', 'truck', 'bus')
+FAULTS = ('canError', 'radarFault', 'wrongConfig', 'radarUnavailableTemporary')
+
+
+@dataclass(frozen=True)
+class Point:
+  d: float
+  y: float
+  v: float
+  stamp: float
+
+
+def measured_points(sm, now):
+  if not fresh(sm, 'carState', .5, now) or not sm['carState'].canValid or sm['carState'].canTimeout:
+    return {}
+  points = {}
+  conflicts = set()
+
+  def add(key, d, y, v, stamp):
+    if not (-26 <= d <= 110 and abs(y) <= 18 and isfinite(v)):
+      return
+    point = Point(d, y, v, stamp)
+    if key in points and points[key] != point:
+      conflicts.add(key)
+    points[key] = point
+
+  if sm.seen.get('liveTracks', False):
+    if not fresh(sm, 'liveTracks', RADAR_AGE, now):
+      return {}
+    data = sm['liveTracks']
+    if any(getattr(data.errors, flag) for flag in FAULTS):
+      return {}
+    scan = data.cornerScanMonoTime * 1e-9
+    for p in data.displayPoints if data.hasDisplayData else data.points:
+      source, stamp = str(p.radarSource), sm.logMonoTime['liveTracks'] * 1e-9
+      if not p.measured or source not in ('frontRadar', 'corner180', 'corner235', 'corner430'):
+        continue
+      if source in ('corner180', 'corner235'):
+        if 0 <= p.dRel <= CLIPPED_CORNER_MAX_M:
+          continue
+        if scan:
+          stamp = min(scan, stamp)
+          if not 0 <= now - scan < RADAR_AGE or now - stamp >= RADAR_AGE:
+            continue
+      add(f'{source}:{p.trackId}', p.dRel, -p.yRel, p.vRel, stamp)
+  elif fresh(sm, 'radarState', RADAR_AGE, now):
+    data = sm['radarState']
+    if not any(getattr(data.radarErrors, flag) for flag in FAULTS):
+      for group in ((data.leadOne, data.leadTwo), data.leadsLeft, data.leadsCenter, data.leadsRight):
+        for p in group:
+          if p.status and p.radar and p.radarTrackId > 0:
+            add(f'radar:{p.radarTrackId}', p.dRel, -p.yRel, p.vRel, sm.logMonoTime['radarState'] * 1e-9)
+  for key in conflicts:
+    del points[key]
+  return points
+
+
+class RadarClasses:
+  def __init__(self):
+    self.history = deque(maxlen=24)
+    self.since = {}
+    self.points = {}
+    self.labels = {}
+    self.exposure = None
+    self.matches = {}
+    self.last = None
+
+  def resolve(self, sm, rows, exposure, now, *, valid=True):
+    points = measured_points(sm, now) if valid else {}
+    return self.update(rows, exposure, points, now)
+
+  def update(self, rows, exposure, points, now):
+    # A repeated camera packet cannot seed a newly reused ID.
+    if self.last is None or not 0 <= now - self.last <= RADAR_AGE:
+      self.labels.clear()
+      self.matches.clear()
+      self.history.clear()
+      self.points = {}
+    self.last = now
+    since = {}
+    for key, new in points.items():
+      old = self.points.get(key)
+      dt = new.stamp-old.stamp if old else -1.
+      continuous = old is not None and 0 <= dt <= RADAR_AGE and abs(new.d-old.d-old.v*dt) <= 1.1+4*dt and abs(new.y-old.y) <= .65+7*dt
+      since[key] = self.since[key] if continuous else now
+      if not continuous:
+        self.labels.pop(key, None)
+    self.since = since
+    self.labels = {key: label for key, label in self.labels.items() if key in points and 0 <= now-label[1] < HOLD}
+    self.points = points
+    scan = (now, points, since)
+    if not self.history or now-self.history[-1][0] >= .045:
+      self.history.append(scan)
+    if exposure is not None and 0 <= now-exposure < .65 and exposure != self.exposure:
+      self.matches.clear()
+      if self.exposure is not None and exposure < self.exposure:
+        self.labels.clear()
+      self.exposure = exposure
+      # Time-align longitudinal range for association only. Render measured coordinates.
+      _, observed, observed_since = min((*self.history, scan), key=lambda sample: abs(sample[0]-exposure))
+      candidates = [[key for key, p in observed.items() if abs(p.stamp-exposure) < RADAR_AGE
+                     and abs(p.d+p.v*(exposure-p.stamp)+RADAR_TO_CAMERA-d) < 2 and abs(p.y-y) < 1.2]
+                    for _, d, y, *_ in rows]
+      users = Counter(key for keys in candidates for key in keys)
+      for i, (row, keys) in enumerate(zip(rows, candidates, strict=True)):
+        # Two physical sensors may report the same contact. Require tight agreement
+        # and a unique observation in each sensor before retaining either ID.
+        unique = keys and all(users[key] == 1 for key in keys)
+        sources = {key.split(':')[0] for key in keys}
+        same = len(keys) == len(sources) and all(
+          abs(observed[a].d-observed[b].d) < .65 and abs(observed[a].y-observed[b].y) < .35 and abs(observed[a].v-observed[b].v) < 1.5
+          for j, a in enumerate(keys) for b in keys[j+1:])
+        continuous = [k for k in keys if k in since and since[k] == observed_since[k]]
+        if unique and same and continuous and row[0] in KINDS:
+          key = next((k for k in continuous if k in self.labels), continuous[0])
+          for other in keys:
+            if other != key:
+              self.labels.pop(other, None)
+          self.matches[i] = key
+          self.labels[key] = row[0], exposure
+        else:
+          for key in keys:
+            self.labels.pop(key, None)
+
+    linked = []
+    consumed = set()
+    for key, (kind, seen) in self.labels.items():
+      p = points[key]
+      heading = None
+      for i, row in enumerate(rows):
+        if self.matches.get(i) == key and exposure == seen and row[0] == kind:
+          consumed.add(i)
+          heading = row[3]
+          break
+      lifetime = min(seen + HOLD, p.stamp + RADAR_AGE) - now
+      if lifetime > 0:
+        linked.append((kind, p.d + RADAR_TO_CAMERA, p.y, heading, key, int(lifetime * 1000), p.v))
+    return [row for i, row in enumerate(rows) if i not in consumed], linked

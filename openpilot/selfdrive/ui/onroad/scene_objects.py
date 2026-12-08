@@ -13,7 +13,7 @@ from openpilot.selfdrive.ui.onroad.scene_flow import CrossingFlow
 from openpilot.selfdrive.ui.onroad.scene_occupancy import camera_clock
 from openpilot.selfdrive.ui.onroad.scene_van import CameraPixels
 from openpilot.selfdrive.ui.onroad.scene_body_results import AsyncBodies, apply_results, exposure, merge_counts
-from openpilot.selfdrive.ui.onroad.scene_signals import SignalHeads, signal_motion, visible_signals
+from openpilot.selfdrive.ui.onroad.scene_signals import SignalHeads, refreshed_boxes, signal_motion, visible_signals
 
 PACKET = Path('/dev/shm/driving-scene-objects.json')
 MODEL = Path(__file__).resolve().parents[2] / 'carrot/web/vendor/bev-detector/efficientdet_lite0.tflite'
@@ -60,11 +60,11 @@ def camera_boxes(boxes, viewport):
   return (boxes * 320 - [left, top, 0, 0]) / [width, height, width, height]
 
 
-def create_detector():
+def create_detector(*, compact=False):
   import logging
-  from openpilot.selfdrive.ui.onroad.scene_yolox import YoloDetector
+  from openpilot.selfdrive.ui.onroad.scene_yolox import ROAD_INPUT, YoloDetector
   try:
-    cpu = YoloDetector()
+    cpu = YoloDetector(side=ROAD_INPUT, adapt_to_budget=True) if compact else YoloDetector()
   except Exception as exc:  # ONNX Runtime has independent native load/graph exception types.
     logging.getLogger(__name__).warning('YOLOX unavailable; using EfficientDet: %s', exc)
     return RoadDetector()
@@ -148,38 +148,88 @@ def visible_packet(packet, now, boot):
   return previous if previous is not None and fresh_packet(previous, now, boot) else packet
 
 
-def read_scene(now, *, positions_only=False, include_signals=False):
+def positioned_objects(packet, positions_only=False):
+  objects = []
+  for item in packet['objects'][:24]:
+    kind, d, y, *extra = item
+    heading = extra[0] if extra else None
+    if positions_only and 1 <= d <= 65 and abs(y) <= 18:
+      objects.append((None, d, y, None))
+    elif kind in DISPLAY_CLASSES and 1 <= d <= 65 and abs(y) <= 18 and (heading is None or math.isfinite(heading)):
+      objects.append((kind, d, y, heading))
+  return objects
+
+
+def signal_sources(packet, now, boot):
+  if 'signalSamples' in packet:
+    return {lens: (stamp, motion, rows) for lens, (stamp, eof, motion, rows) in packet['signalSamples'].items()
+            if rows and 0 <= now-stamp < .55 and 0 <= boot-eof*1e-9 < .55}
+  if not fresh_packet(packet, now, boot):
+    return {}
+  previous = packet.get('previousPair')
+  old_heads = previous.get('signalHeads', {}) if previous and fresh_packet(previous, now, boot) else {}
+  heads = {k: v for k, v in old_heads.items() if k not in packet.get('sources', {})}
+  heads.update(packet.get('signalHeads', {}))
+  return heads
+
+
+def cockpit_classifications(now, *, with_stamp=False):
+  """Return the same exposure as the C4 chase view, with its remaining lifetime."""
+  try:
+    with PACKET.open('rb') as file:
+      packet = json.loads(file.read(32768))
+    boot = camera_clock()
+    heads = signal_sources(packet, now, boot)
+    heads = {lens: row for lens, row in heads.items() if 0 <= now-row[0] < .55}
+    lights = list(visible_signals(heads, now))
+    deadlines = []
+    for stamp, (speed, rate), rows in heads.values():
+      limit = .55
+      if (speed or rate) and any(row[0] == 'bearing' for row in rows):
+        limit = min(.35, 4.0/speed if speed else .35)
+      if stamp+limit > now:
+        deadlines.append(stamp+limit)
+    light_ttl = int((min(deadlines)-now)*1000) if lights and deadlines else 0
+    packet = visible_packet(packet, now, boot)
+    if fresh_packet(packet, now, boot):
+      apply_results(packet, now, boot)
+      age = max(now - packet['eof'] * 1e-9, boot - packet['bootEof'] * 1e-9)
+      result = positioned_objects(packet), max(0, int((.65 - age) * 1000)), lights, max(0, light_ttl)
+      return (*result, packet['eof'] * 1e-9) if with_stamp else result
+    result = [], 0, lights, max(0, light_ttl)
+    return (*result, None) if with_stamp else result
+  except (OSError, ValueError, TypeError, KeyError, IndexError, AttributeError):
+    pass
+  return ([], 0, [], 0, None) if with_stamp else ([], 0, [], 0)
+
+
+def read_scene(now, *, positions_only=False, include_signals=False, with_stamp=False):
   empty = ((), (), (), ()) if include_signals else ((), (), ())
+  if with_stamp:
+    empty = (*empty, None)
   try:
     with PACKET.open('rb') as f:
       packet = json.loads(f.read(32768))
     boot = camera_clock()
     signals = ()
-    if include_signals and fresh_packet(packet, now, boot):
-      previous = packet.get('previousPair')
-      old_heads = previous.get('signalHeads', {}) if previous and fresh_packet(previous, now, boot) else {}
-      heads = {k: v for k, v in old_heads.items() if k not in packet['sources']}
-      heads.update(packet.get('signalHeads', {}))
-      signals = visible_signals(heads, now)
+    if include_signals:
+      signals = visible_signals(signal_sources(packet, now, boot), now)
     packet = visible_packet(packet, now, boot)
     if not fresh_packet(packet, now, boot):
+      if include_signals:
+        return ((), (), (), signals, None) if with_stamp else ((), (), (), signals)
       return empty
     if not positions_only:
       apply_results(packet, now, boot)
-    objects = []
-    for item in packet['objects'][:24]:
-      kind, d, y, *extra = item
-      heading = extra[0] if extra else None
-      if positions_only and 1 <= d <= 65 and abs(y) <= 18:
-        objects.append((None, d, y, None))
-      elif kind in DISPLAY_CLASSES and 1 <= d <= 65 and abs(y) <= 18 and (heading is None or math.isfinite(heading)):
-        objects.append((kind, d, y, heading))
+    objects = positioned_objects(packet, positions_only)
     arms = tuple(tuple((x,z) for x,z in line) for line in packet.get('junction', [])[:8]
                  if 2 <= len(line) <= 16 and all(math.isfinite(x) and math.isfinite(z) and abs(x)<75 and abs(z)<110 for x,z in line))
     unplaced = tuple((kind, count) for kind, count in packet.get('unplaced', {}).items()
                      if kind in DISPLAY_CLASSES and type(count) is int and 0 < count <= 24)
     scene = (tuple(objects), arms, () if positions_only else unplaced)
-    return (*scene, signals) if include_signals else scene
+    if include_signals:
+      scene = (*scene, signals)
+    return (*scene, packet['eof'] * 1e-9) if with_stamp else scene
   except (OSError, ValueError, TypeError, KeyError, IndexError, AttributeError):
     return empty
 
@@ -204,6 +254,8 @@ class LensFrame:
   body_slots: dict | None = None
   signals: tuple = ()
   standstill: bool = False
+  paint_masks: tuple = ()
+  signal_boxes: tuple = ()
 
 
 def resized_bgr(buf, width, height, crop=None):
@@ -253,7 +305,7 @@ class Lens:
     self.previous_clocks = None
     self.next_connect = 0.
 
-  def capture(self, sm, occupancy):
+  def capture(self, sm, occupancy, *, signal_only=False):
     client = self.client
     if not client.is_connected():
       if time.monotonic() < self.next_connect:
@@ -273,7 +325,7 @@ class Lens:
     sm.update(0)
     size = (buf.width, buf.height)
     inverse, calib, focal = camera_geometry(sm, self.name, size, frame, boot_eof)
-    if self.name == 'road':
+    if self.name == 'road' and not signal_only:
       if inverse is None:
         occupancy.invalidate()
       else:
@@ -287,12 +339,29 @@ class Lens:
         and pose.inputsOK and pose.sensorsOK and pose.posenetOK and pose.angularVelocityDevice.valid):
       ego = cs.vEgo, pose.angularVelocityDevice.z
     image = resized_bgr(buf, *preview_size(*size))
-    source = CameraPixels.capture(buf, frame, boot_eof) if self.subtypes and not self.subtypes.disabled else None
+    source = CameraPixels.capture(buf, frame, boot_eof) if not signal_only and self.subtypes and not self.subtypes.disabled else None
     if buf.frame_id != frame:
       return None
     return LensFrame(self.name, frame, boot_eof, stamp, image, size, inverse, calib, focal, ego, source, standstill=stopped)
 
-  def classify(self, frame, detector, paint_model=None):
+  def signal_sample(self, frame, sm, occupancy):
+    age = camera_clock() - frame.boot_eof*1e-9
+    if frame.signal_boxes and .18 <= age < .8:
+      latest = self.capture(sm, occupancy, signal_only=True)
+      if latest is not None:
+        dt = (latest.boot_eof-frame.boot_eof)*1e-9
+        if not (0 < dt < .8 and abs(dt-(latest.stamp-frame.stamp)) < .08 and latest.frame > frame.frame
+                and latest.size == frame.size and len(latest.calibration) == len(frame.calibration)
+                and all(abs(a-b) < .004 for a, b in zip(latest.calibration, frame.calibration, strict=True))):
+          return None
+        boxes = refreshed_boxes(frame.image, latest.image, frame.signal_boxes)
+        latest.signals = self.signal_tracker.update(latest, boxes)
+        frame = latest
+    if frame.signals:
+      return frame.stamp, frame.boot_eof, signal_motion(frame), frame.signals
+    return None
+
+  def classify(self, frame, detector):
     previous = self.previous_calibration
     calib = frame.calibration
     clocks_match = True
@@ -317,13 +386,12 @@ class Lens:
     detect_frame = getattr(detector, 'detect_frame', None)
     detections = detect_frame(frame) if detect_frame else detector.detect(frame.image)
     if self.signal_tracker is not None:
-      frame.signals = self.signal_tracker.update(frame, [box for kind, box in detections if kind == 'traffic light'])
+      frame.signal_boxes = tuple(box for kind, box in detections if kind == 'traffic light')
+      frame.signals = self.signal_tracker.update(frame, frame.signal_boxes)
     # A suspended signal has no ground contact. Keep it out of ground object
     # tracking, body classification and the OEM cluster object feed.
     detections = [(kind, box) for kind, box in detections if kind != 'traffic light']
-    if paint_model is not None:
-      from openpilot.selfdrive.ui.onroad.scene_road_paint import publish_paint
-      publish_paint(frame, paint_model, [box for _, box in detections])
+    frame.paint_masks = tuple(box for _, box in detections)
     if self.subtypes is not None:
       detections = self.subtypes.refine(frame, detections, unscored)
     slots = getattr(frame, 'body_slots', None)
@@ -366,7 +434,11 @@ def combine(observations):
     def same_position(candidate, reference):
       kind, distance, lateral, _ = candidate
       k, d, y, _ = reference
-      return compatible_kind(k, kind) and abs(distance-d) < 1.5+.07*d and abs(lateral-y) < .65+.025*d
+      if compatible_kind(k, kind):
+        return abs(distance-d) < 1.5+.07*d and abs(lateral-y) < .65+.025*d
+      # Overlapping lenses can disagree on car/bus/truck. Only admit a
+      # cross-class match at a tightly coincident ground contact.
+      return k in ('car', 'truck', 'bus') and kind in ('car', 'truck', 'bus') and abs(distance-d) < .7 and abs(lateral-y) < .35
 
     for j, item in enumerate(secondary):
       kind, distance, lateral, wide_heading = item
@@ -442,8 +514,8 @@ def main():
   if cores:
     os.sched_setaffinity(0, cores)
   cv2.setNumThreads(1)
-  detector, subtypes, junction, occupancy = create_detector(), AsyncBodies(), JunctionView(), SceneOccupancy()
   compact = HARDWARE.get_device_type() == 'mici'
+  detector, subtypes, junction, occupancy = create_detector(compact=compact), AsyncBodies(), JunctionView(), SceneOccupancy()
   services = ['liveCalibration', 'deviceState', 'roadCameraState', 'wideRoadCameraState',
               'carState', 'livePose', 'gpsLocation', 'gpsLocationExternal']
   sm = messaging.SubMaster(services + (['modelV2'] if compact else []))
@@ -452,6 +524,7 @@ def main():
             for name, stream in (('road', VisionStreamType.VISION_STREAM_ROAD), ('wide', VisionStreamType.VISION_STREAM_WIDE_ROAD))]
   temporary = PACKET.with_suffix('.tmp')
   previous_pair = None
+  signal_samples = {}
   while True:
     started = time.monotonic()
     if started >= next_cluster_check:
@@ -467,18 +540,29 @@ def main():
         except KjException:
           pass
     occupancy.poll(started)
-    frames = [(lens, frame) for lens in lenses if (frame := lens.capture(sm, occupancy)) is not None]
     observations = []
     backends = {}
-    for lens, frame in frames:
+    for lens in lenses:
+      # Acquire at dispatch. A slow ROAD inference must not age the WIDE
+      # image in a queue. combine() still pairs exposures within 80 ms.
+      frame = lens.capture(sm, occupancy)
+      if frame is None:
+        continue
       if camera_clock() - frame.boot_eof * 1e-9 >= .65:
         continue
       paint_model = sm['modelV2'] if compact and frame.name == 'road' and sm.valid['modelV2'] and sm.alive['modelV2'] else None
-      observations.append((frame, *lens.classify(frame, detector, paint_model)))
+      observations.append((frame, *lens.classify(frame, detector)))
       backends[frame.name] = getattr(detector, 'last_backend', 'cpu')
       packet = combine(observations)
       packet['detectorBackends'] = {name: backends[name] for name in packet['sources']}
-      if camera_clock() - packet['bootEof'] * 1e-9 >= .65:
+      if compact:
+        sample = lens.signal_sample(frame, sm, occupancy)
+        if sample:
+          signal_samples[lens.name] = sample
+        else:
+          signal_samples.pop(lens.name, None)
+        packet['signalSamples'] = signal_samples.copy()
+      if camera_clock() - packet['bootEof'] * 1e-9 >= .65 and not signal_sources(packet, time.monotonic(), camera_clock()):
         continue
       try:
         packet['junction'] = junction.update(sm, packet['eof']*1e-9)
@@ -488,16 +572,18 @@ def main():
       # If it expires mid-inference, the reader can immediately switch to the fresh single lens.
       if len(packet['sources']) == 2:
         previous_pair = packet
-      elif len(frames) == 2 and previous_pair and fresh_packet(previous_pair, time.monotonic(), camera_clock()):
+      elif len(observations) == 1 and previous_pair and fresh_packet(previous_pair, time.monotonic(), camera_clock()):
         packet['previousPair'] = previous_pair
       else:
         previous_pair = None
       temporary.write_text(json.dumps(packet))
       temporary.replace(PACKET)
-      if display_pub is not None:
+      if display_pub is not None and fresh_packet(packet, time.monotonic(), camera_clock()):
         display_pub.send('drivingSceneObjects', cluster_observations(packet, time.monotonic(), camera_clock()))
-    # Alternate inference priority when one camera consumes the entire frame budget.
-    lenses.reverse()
+      if paint_model is not None:
+        from openpilot.selfdrive.ui.onroad.scene_road_paint import publish_paint
+        publish_paint(frame, paint_model, frame.paint_masks)
+    # Fixed round robin also avoids consecutive inferences from the same lens.
     time.sleep(max(.025, .25 - (time.monotonic()-started)))
 
 
