@@ -85,30 +85,26 @@ jobs:
           if p.exists():
             t = p.read_text()
             t = re.sub(r"^USBGPU_MODEL_LOAD_TIMEOUT\s*=\s*\d+", "USBGPU_MODEL_LOAD_TIMEOUT = 25", t, flags=re.MULTILINE)
-            old_b = (
-              '  egpu_recovery = None\n'
-              '  internal_needs_reset = False\n'
-              '  if usbgpu_model_loaded and precompiled:\n'
-              '    from openpilot.selfdrive.modeld.egpu_recovery import EgpuRecovery\n'
-              '    try:\n'
-              '      egpu_recovery = EgpuRecovery(usbgpu_pkl_path, vipc_client_main.width, vipc_client_main.height)\n'
-              '    except Exception:\n'
-              '      cloudlog.exception(\'eGPU background recovery unavailable\')'
-            )
-            new_b = (
-              '  egpu_recovery = None\n'
-              '  internal_needs_reset = False\n'
-              '  if USBGPU and (usbgpu_model_loaded or params.get_bool("UsbGpuStartupFailed")):\n'
-              '    from openpilot.selfdrive.modeld.egpu_recovery import EgpuRecovery\n'
-              '    try:\n'
-              '      egpu_recovery = EgpuRecovery(usbgpu_pkl_path, vipc_client_main.width, vipc_client_main.height)\n'
-              '      if not usbgpu_model_loaded:\n'
-              '        egpu_recovery.failed(RuntimeError("AMD failed with 1"))\n'
-              '    except Exception:\n'
-              '      cloudlog.exception(\'eGPU background recovery unavailable\')'
-            )
-            if old_b in t:
-              t = t.replace(old_b, new_b, 1)
+            old_b = '''  egpu_recovery = None
+  internal_needs_reset = False
+  if usbgpu_model_loaded and precompiled:
+    from openpilot.selfdrive.modeld.egpu_recovery import EgpuRecovery
+    try:
+      egpu_recovery = EgpuRecovery(usbgpu_pkl_path, vipc_client_main.width, vipc_client_main.height)
+    except Exception:
+      cloudlog.exception('eGPU background recovery unavailable')'''
+            new_b = '''  egpu_recovery = None
+  internal_needs_reset = False
+  if USBGPU and (usbgpu_model_loaded or params.get_bool("UsbGpuStartupFailed")):
+    from openpilot.selfdrive.modeld.egpu_recovery import EgpuRecovery
+    try:
+      egpu_recovery = EgpuRecovery(usbgpu_pkl_path, vipc_client_main.width, vipc_client_main.height)
+      if not usbgpu_model_loaded:
+        egpu_recovery.failed(RuntimeError("AMD failed with 1"))
+    except Exception:
+      cloudlog.exception('eGPU background recovery unavailable')'''
+            assert old_b in t, "old_b not found in modeld.py"
+            t = t.replace(old_b, new_b, 1)
             p.write_text(t)
           EOF
 
