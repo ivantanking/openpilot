@@ -16,7 +16,7 @@ fi
 if [ ! -x "/data/tailscale/tailscale" ]; then
   echo "正在下載 Tailscale ARM64 執行檔..."
   cd /data/tailscale
-  H="https://tailscale.com"
+  H="https://pkgs.tailscale.com"
   curl -fL "$H/stable/tailscale_1.80.0_arm64.tgz" -o tailscale.tgz
   tar -xzf tailscale.tgz --strip-components=1
   rm -f tailscale.tgz
