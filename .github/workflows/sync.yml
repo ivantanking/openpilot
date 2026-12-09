@@ -79,34 +79,7 @@ jobs:
           EOF
 
           # 4.1. 縮短 eGPU 載入超時至 25s，並允許開機載入失敗時自動啟動背景恢復
-          python3 - << 'EOF'
-          import pathlib, re
-          p = pathlib.Path("openpilot/selfdrive/modeld/modeld.py")
-          if p.exists():
-            t = p.read_text()
-            t = re.sub(r"^USBGPU_MODEL_LOAD_TIMEOUT\s*=\s*\d+", "USBGPU_MODEL_LOAD_TIMEOUT = 25", t, flags=re.MULTILINE)
-            old_b = '''  egpu_recovery = None
-  internal_needs_reset = False
-  if usbgpu_model_loaded and precompiled:
-    from openpilot.selfdrive.modeld.egpu_recovery import EgpuRecovery
-    try:
-      egpu_recovery = EgpuRecovery(usbgpu_pkl_path, vipc_client_main.width, vipc_client_main.height)
-    except Exception:
-      cloudlog.exception('eGPU background recovery unavailable')'''
-            new_b = '''  egpu_recovery = None
-  internal_needs_reset = False
-  if USBGPU and (usbgpu_model_loaded or params.get_bool("UsbGpuStartupFailed")):
-    from openpilot.selfdrive.modeld.egpu_recovery import EgpuRecovery
-    try:
-      egpu_recovery = EgpuRecovery(usbgpu_pkl_path, vipc_client_main.width, vipc_client_main.height)
-      if not usbgpu_model_loaded:
-        egpu_recovery.failed(RuntimeError("AMD failed with 1"))
-    except Exception:
-      cloudlog.exception('eGPU background recovery unavailable')'''
-            assert old_b in t, "old_b not found in modeld.py"
-            t = t.replace(old_b, new_b, 1)
-            p.write_text(t)
-          EOF
+          python3 -c "import base64; exec(base64.b64decode('ZnJvbSBwYXRobGliIGltcG9ydCBQYXRoCmltcG9ydCByZQpwID0gUGF0aCgib3BlbnBpbG90L3NlbGZkcml2ZS9tb2RlbGQvbW9kZWxkLnB5IikKaWYgcC5leGlzdHMoKToKICB0ID0gcC5yZWFkX3RleHQoKQogIHQgPSByZS5zdWIociJeVVNCR1BVX01PREVMX0xPQURfVElNRU9VVFxzKj1ccypcZCsiLCAiVVNCR1BVX01PREVMX0xPQURfVElNRU9VVCA9IDI1IiwgdCwgZmxhZ3M9cmUuTVVMVElMSU5FKQogIG9sZF9iID0gJycnICBlZ3B1X3JlY292ZXJ5ID0gTm9uZQogIGludGVybmFsX25lZWRzX3Jlc2V0ID0gRmFsc2UKICBpZiB1c2JncHVfbW9kZWxfbG9hZGVkIGFuZCBwcmVjb21waWxlZDoKICAgIGZyb20gb3BlbnBpbG90LnNlbGZkcml2ZS5tb2RlbGQuZWdwdV9yZWNvdmVyeSBpbXBvcnQgRWdwdVJlY292ZXJ5CiAgICB0cnk6CiAgICAgIGVncHVfcmVjb3ZlcnkgPSBFZ3B1UmVjb3ZlcnkodXNiZ3B1X3BrbF9wYXRoLCB2aXBjX2NsaWVudF9tYWluLndpZHRoLCB2aXBjX2NsaWVudF9tYWluLmhlaWdodCkKICAgIGV4Y2VwdCBFeGNlcHRpb246CiAgICAgIGNsb3VkbG9nLmV4Y2VwdGlvbignZUdQVSBiYWNrZ3JvdW5kIHJlY292ZXJ5IHVuYXZhaWxhYmxlJyknJycKICBuZXdfYiA9ICcnJyAgZWdwdV9yZWNvdmVyeSA9IE5vbmUKICBpbnRlcm5hbF9uZWVkc19yZXNldCA9IEZhbHNlCiAgaWYgVVNCR1BVIGFuZCAodXNiZ3B1X21vZGVsX2xvYWRlZCBvciBwYXJhbXMuZ2V0X2Jvb2woIlVzYkdwdVN0YXJ0dXBGYWlsZWQiKSk6CiAgICBmcm9tIG9wZW5waWxvdC5zZWxmZHJpdmUubW9kZWxkLmVncHVfcmVjb3ZlcnkgaW1wb3J0IEVncHVSZWNvdmVyeQogICAgdHJ5OgogICAgICBlZ3B1X3JlY292ZXJ5ID0gRWdwdVJlY292ZXJ5KHVzYmdwdV9wa2xfcGF0aCwgdmlwY19jbGllbnRfbWFpbi53aWR0aCwgdmlwY19jbGllbnRfbWFpbi5oZWlnaHQpCiAgICAgIGlmIG5vdCB1c2JncHVfbW9kZWxfbG9hZGVkOgogICAgICAgIGVncHVfcmVjb3ZlcnkuZmFpbGVkKFJ1bnRpbWVFcnJvcigiQU1EIGZhaWxlZCB3aXRoIDEiKSkKICAgIGV4Y2VwdCBFeGNlcHRpb246CiAgICAgIGNsb3VkbG9nLmV4Y2VwdGlvbignZUdQVSBiYWNrZ3JvdW5kIHJlY292ZXJ5IHVuYXZhaWxhYmxlJyknJycKICBhc3NlcnQgb2xkX2IgaW4gdCwgIm9sZF9iIG5vdCBmb3VuZCIKICB0ID0gdC5yZXBsYWNlKG9sZF9iLCBuZXdfYiwgMSkKICBwLndyaXRlX3RleHQodCkK'))"
 
           # 4.2. 套用 eGPU 單次瞬斷自癒（清除 AMD error_state 並 hold 住單幀，避免炸穿 worker 跳紅字警告）
           python3 - << 'EOF'
