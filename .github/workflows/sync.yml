@@ -78,6 +78,40 @@ jobs:
             p.write_text(text)
           EOF
 
+          # 4.1. 縮短 eGPU 載入超時至 25s，並允許開機載入失敗時自動啟動背景恢復
+          python3 - << 'EOF'
+          import pathlib, re
+          p = pathlib.Path("openpilot/selfdrive/modeld/modeld.py")
+          if p.exists():
+            t = p.read_text()
+            t = re.sub(r"^USBGPU_MODEL_LOAD_TIMEOUT\s*=\s*\d+", "USBGPU_MODEL_LOAD_TIMEOUT = 25", t, flags=re.MULTILINE)
+            old_b = (
+              '  egpu_recovery = None\n'
+              '  internal_needs_reset = False\n'
+              '  if usbgpu_model_loaded and precompiled:\n'
+              '    from openpilot.selfdrive.modeld.egpu_recovery import EgpuRecovery\n'
+              '    try:\n'
+              '      egpu_recovery = EgpuRecovery(usbgpu_pkl_path, vipc_client_main.width, vipc_client_main.height)\n'
+              '    except Exception:\n'
+              '      cloudlog.exception(\'eGPU background recovery unavailable\')'
+            )
+            new_b = (
+              '  egpu_recovery = None\n'
+              '  internal_needs_reset = False\n'
+              '  if USBGPU and (usbgpu_model_loaded or params.get_bool("UsbGpuStartupFailed")):\n'
+              '    from openpilot.selfdrive.modeld.egpu_recovery import EgpuRecovery\n'
+              '    try:\n'
+              '      egpu_recovery = EgpuRecovery(usbgpu_pkl_path, vipc_client_main.width, vipc_client_main.height)\n'
+              '      if not usbgpu_model_loaded:\n'
+              '        egpu_recovery.failed(RuntimeError("AMD failed with 1"))\n'
+              '    except Exception:\n'
+              '      cloudlog.exception(\'eGPU background recovery unavailable\')'
+            )
+            if old_b in t:
+              t = t.replace(old_b, new_b, 1)
+            p.write_text(t)
+          EOF
+
           # 4.2. 套用 eGPU 單次瞬斷自癒（清除 AMD error_state 並 hold 住單幀，避免炸穿 worker 跳紅字警告）
           python3 - << 'EOF'
           import textwrap
