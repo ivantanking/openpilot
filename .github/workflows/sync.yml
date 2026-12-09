@@ -61,23 +61,20 @@ jobs:
           sed -i 's/INFERENCE_TIMEOUT = 1.0/INFERENCE_TIMEOUT = 2.5/' openpilot/selfdrive/modeld/sunny_runner.py
           grep -q 'power/autosuspend' launch_env.sh || echo 'sudo sh -c '\''for f in /sys/bus/usb/devices/*/power/control; do echo on > "$f" 2>/dev/null; done; for f in /sys/bus/usb/devices/*/power/autosuspend; do echo -1 > "$f" 2>/dev/null; done'\'' 2>/dev/null || true' >> launch_env.sh
 
-          # 4. 套用 eGPU 背景自動恢復修正（納入 AMD failed with 1 與下調 Comma 4 記憶體門檻至 1050MB）
+          # 4. 套用 eGPU 背景自動恢復修正（若上游保留 egpu_recovery.py 則自動調整）
           python3 - << 'EOF'
           from pathlib import Path
           p = Path("openpilot/selfdrive/modeld/egpu_recovery.py")
           if p.exists():
             text = p.read_text()
-
-          t1 = "(isinstance(error, TimeoutError) and str(error) == 'precompiled eGPU worker timed out'))"
-          r1 = "(isinstance(error, TimeoutError) and str(error) == 'precompiled eGPU worker timed out') or\n          'RuntimeError: AMD failed with 1' in str(error) or\n          'sunnypilot model response timed out' in str(error) or\n          'sunnypilot eGPU startup inference timed out' in str(error) or\n          'AMD runtime error during sunnypilot warmup' in str(error))"
+            t1 = "(isinstance(error, TimeoutError) and str(error) == 'precompiled eGPU worker timed out'))"
+            r1 = "(isinstance(error, TimeoutError) and str(error) == 'precompiled eGPU worker timed out') or\n          'RuntimeError: AMD failed with 1' in str(error))"
             if t1 in text and "RuntimeError: AMD failed with 1" not in text:
               text = text.replace(t1, r1, 1)
-
-          t2 = "if available < max(2 * 1024**3, 2 * path.stat().st_size + 512 * 1024**2):"
-          r2 = "if available < max(1050 * 1024**2, path.stat().st_size + 300 * 1024**2):"
+            t2 = "if available < max(2 * 1024**3, 2 * path.stat().st_size + 512 * 1024**2):"
+            r2 = "if available < max(1050 * 1024**2, path.stat().st_size + 300 * 1024**2):"
             if t2 in text:
               text = text.replace(t2, r2, 1)
-
             p.write_text(text)
           EOF
 
