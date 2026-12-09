@@ -52,7 +52,6 @@ jobs:
 
           # 2. 套用 155W eGPU 功耗限制（launch_env.sh 與 egpu_power.py 同步設定）
           grep -qxF 'export AM_POWER_LIMIT=130' launch_env.sh || echo 'export AM_POWER_LIMIT=130' >> launch_env.sh
-          grep -qxF 'export AM_PERF_LEVEL=high' launch_env.sh || echo 'export AM_PERF_LEVEL=high' >> launch_env.sh
           sed -i "s/'AM_POWER_LIMIT': '150'/'AM_POWER_LIMIT': '130'/g" openpilot/selfdrive/modeld/egpu_power.py
 
           # 3. 套用姿態遺失容錯 (vipc_dropped_frames < 3)
@@ -65,21 +64,21 @@ jobs:
           # 4. 套用 eGPU 背景自動恢復修正（納入 AMD failed with 1 與下調 Comma 4 記憶體門檻至 1050MB）
           python3 - << 'EOF'
           from pathlib import Path
-          p = Path("openpilot/selfdrive/modeld/egpu_recovery.py \
-            openpilot/selfdrive/modeld/sunny_runner.py")
-          text = p.read_text()
+          p = Path("openpilot/selfdrive/modeld/egpu_recovery.py")
+          if p.exists():
+            text = p.read_text()
 
           t1 = "(isinstance(error, TimeoutError) and str(error) == 'precompiled eGPU worker timed out'))"
           r1 = "(isinstance(error, TimeoutError) and str(error) == 'precompiled eGPU worker timed out') or\n          'RuntimeError: AMD failed with 1' in str(error) or\n          'sunnypilot model response timed out' in str(error) or\n          'sunnypilot eGPU startup inference timed out' in str(error) or\n          'AMD runtime error during sunnypilot warmup' in str(error))"
-          if t1 in text and "RuntimeError: AMD failed with 1" not in text:
-            text = text.replace(t1, r1, 1)
+            if t1 in text and "RuntimeError: AMD failed with 1" not in text:
+              text = text.replace(t1, r1, 1)
 
           t2 = "if available < max(2 * 1024**3, 2 * path.stat().st_size + 512 * 1024**2):"
           r2 = "if available < max(1050 * 1024**2, path.stat().st_size + 300 * 1024**2):"
-          if t2 in text:
-            text = text.replace(t2, r2, 1)
+            if t2 in text:
+              text = text.replace(t2, r2, 1)
 
-          p.write_text(text)
+            p.write_text(text)
           EOF
 
           # 4.2. 套用 eGPU 單次瞬斷自癒（清除 AMD error_state 並 hold 住單幀，避免炸穿 worker 跳紅字警告）
