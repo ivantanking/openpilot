@@ -236,6 +236,7 @@ jobs:
             openpilot/selfdrive/modeld/fill_model_msg.py \
             openpilot/selfdrive/monitoring/policy.py \
             openpilot/selfdrive/modeld/egpu_power.py \
+            openpilot/selfdrive/modeld/modeld.py \
             openpilot/selfdrive/modeld/egpu_recovery.py \
             openpilot/selfdrive/modeld/egpu_output_recovery.py \
             openpilot/selfdrive/modeld/local_gpu_warp.py \
