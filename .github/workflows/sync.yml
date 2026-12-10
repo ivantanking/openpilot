@@ -1,25 +1,4 @@
-name: Sync Carrot-WIP to My-Carrot
-
-on:
-  schedule:
-    # 每 2 小時自動執行一次（UTC 偶數整點）
-    - cron: '0 */2 * * *'
-  workflow_dispatch: # 保留手動點擊測試按鈕
-
-permissions:
-  contents: write
-
-jobs:
-  sync:
-    runs-on: ubuntu-latest
-    steps:
-      - name: Checkout my-carrot
-        uses: actions/checkout@v5
-        with:
-          ref: my-carrot
-          fetch-depth: 0
-
-      - name: Merge upstream carrot-wip and apply custom patches
+      - name: Sync upstream and apply custom patches
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "bot@example.com"
@@ -27,230 +6,130 @@ jobs:
           HOST="github.com"
           OWNER="TonyBinheWu"
           REPO="sunnypilot"
+          git remote remove upstream 2>/dev/null || true
           git remote add upstream "https://${HOST}/${OWNER}/${REPO}.git"
 
-          # 抓取原作者 carrot-wip 分支並使用一般合併（保留連續歷史，支援直接 git pull 與車機線上更新）
+          # 同步上游 carrot-wip 分支並保留本地歷史
           git fetch upstream carrot-wip
           git merge upstream/carrot-wip -X theirs --no-edit
 
-          # 0. 防止從其他分支覆蓋安裝時殘留舊 fetch 規則導致無限 Update Available
+          # 透過 Python 統一執行所有高容錯補丁（單項找不到目標時僅警告、不中斷）
           python3 - << 'PYEOF'
+          import re
           from pathlib import Path
-          p = Path("launch_env.sh")
-          txt = p.read_text()
-          fix = 'git -C /data/openpilot config --replace-all remote.origin.fetch "+refs/heads/my-carrot:refs/remotes/origin/my-carrot" 2>/dev/null || true'
-          if fix not in txt:
-            p.write_text(txt + "\n" + fix + "\n")
+
+          def patch_file(filepath: str, name: str, transform_fn):
+              p = Path(filepath)
+              if not p.exists():
+                  print(f"[SKIP] {name}: 找不到檔案 {filepath}")
+                  return
+              orig = p.read_text(encoding="utf-8")
+              updated = transform_fn(orig)
+              if updated != orig:
+                  p.write_text(updated, encoding="utf-8")
+                  print(f"[OK] {name}: 補丁套用成功")
+              else:
+                  print(f"[WARN/UNCHANGED] {name}: 目標字串未變更或上游已內建")
+
+          # 0. 修正 fetch 規則避免車機無限跳出 Update Available
+          def patch_launch_env(txt: str) -> str:
+              fix_git = 'git -C /data/openpilot config --replace-all remote.origin.fetch "+refs/heads/my-carrot:refs/remotes/origin/my-carrot" 2>/dev/null || true'
+              if fix_git not in txt:
+                  txt = txt.rstrip() + "\n" + fix_git + "\n"
+
+              fix_power = "export AM_POWER_LIMIT=130"
+              if "export AM_POWER_LIMIT=" in txt:
+                  txt = re.sub(r"export AM_POWER_LIMIT=\d+", fix_power, txt)
+              else:
+                  txt = txt.rstrip() + "\n" + fix_power + "\n"
+
+              fix_usb = "sudo sh -c 'for f in /sys/bus/usb/devices/*/power/control; do echo on > \"$f\" 2>/dev/null; done; for f in /sys/bus/usb/devices/*/power/autosuspend; do echo -1 > \"$f\" 2>/dev/null; done' 2>/dev/null || true"
+              if "power/autosuspend" not in txt:
+                  txt = txt.rstrip() + "\n" + fix_usb + "\n"
+              return txt
+
+          patch_file("launch_env.sh", "0 & 2 & 3.5. launch_env 設定 (Fetch / 130W / USB防休眠)", patch_launch_env)
+
+          # 1. 駕駛監控超時設定 (580/590/600s)
+          def patch_dm(txt: str) -> str:
+              txt = re.sub(r"(self\._VISION_POLICY_ALERT_1_TIMEOUT\s*=\s*)\d+\.", r"\g<1>580.", txt)
+              txt = re.sub(r"(self\._VISION_POLICY_ALERT_2_TIMEOUT\s*=\s*)\d+\.", r"\g<1>590.", txt)
+              txt = re.sub(r"(self\._VISION_POLICY_ALERT_3_TIMEOUT\s*=\s*)\d+\.", r"\g<1>600.", txt)
+              return txt
+
+          patch_file("openpilot/selfdrive/monitoring/policy.py", "1. 駕駛監控超時 (580/590/600s)", patch_dm)
+
+          # 2. egpu_power.py 功耗限制同步改為 130
+          patch_file(
+              "openpilot/selfdrive/modeld/egpu_power.py",
+              "2. egpu_power.py 功耗上限 130",
+              lambda t: re.sub(r"('AM_POWER_LIMIT'\s*:\s*)'\d+'", r"\g<1>'130'", t)
+          )
+
+          # 3. 相機掉幀容錯 (vipc_dropped_frames < 3)
+          patch_file(
+              "openpilot/selfdrive/modeld/fill_model_msg.py",
+              "3. 相機掉幀容錯 (< 3)",
+              lambda t: t.replace("vipc_dropped_frames < 1", "vipc_dropped_frames < 3")
+          )
+
+          # 3.5 放寬 eGPU 推論超時至 2.5 秒
+          patch_file(
+              "openpilot/selfdrive/modeld/sunny_runner.py",
+              "3.5 推論超時放寬至 2.5s",
+              lambda t: re.sub(r"(INFERENCE_TIMEOUT\s*=\s*)\d+(\.\d+)?", r"\g<1>2.5", t)
+          )
+
+          # 4. eGPU 背景自動恢復修正 (AMD failed with 1 與 1050MB 記憶體門檻)
+          def patch_egpu_recovery(txt: str) -> str:
+              t1 = "(isinstance(error, TimeoutError) and str(error) == 'precompiled eGPU worker timed out'))"
+              r1 = "(isinstance(error, TimeoutError) and str(error) == 'precompiled eGPU worker timed out') or\n          'RuntimeError: AMD failed with 1' in str(error))"
+              if t1 in txt and "RuntimeError: AMD failed with 1" not in txt:
+                  txt = txt.replace(t1, r1, 1)
+
+              t2 = "if available < max(2 * 1024**3, 2 * path.stat().st_size + 512 * 1024**2):"
+              r2 = "if available < max(1050 * 1024**2, path.stat().st_size + 300 * 1024**2):"
+              if t2 in txt:
+                  txt = txt.replace(t2, r2, 1)
+              return txt
+
+          patch_file("openpilot/selfdrive/modeld/egpu_recovery.py", "4. eGPU 背景恢復條件與記憶體門檻", patch_egpu_recovery)
+
+          # 4.1 縮短 eGPU 載入超時至 25s，並允許開機失敗時觸發背景恢復 (無 assert 容錯版)
+          def patch_modeld(txt: str) -> str:
+              txt = re.sub(r"^USBGPU_MODEL_LOAD_TIMEOUT\s*=\s*\d+", "USBGPU_MODEL_LOAD_TIMEOUT = 25", txt, flags=re.M)
+
+              # 若上游已包含 UsbgpuStartupFailed，則不重複修改
+              if "UsbgpuStartupFailed" in txt:
+                  return txt
+
+              old_b = """  egpu_recovery = None
+            internal_needs_reset = False
+            if usbgpu_model_loaded and precompiled:
+              from openpilot.selfdrive.modeld.egpu_recovery import EgpuRecovery
+              try:
+                egpu_recovery = EgpuRecovery(usbgpu_pkl_path, vipc_client_main.width, vipc_client_main.height)
+              except Exception:
+                cloudlog.exception('eGPU background recovery unavailable')"""
+
+              new_b = """  egpu_recovery = None
+            internal_needs_reset = False
+            if USBGPU and (usbgpu_model_loaded or params.get_bool("UsbgpuStartupFailed")):
+              from openpilot.selfdrive.modeld.egpu_recovery import EgpuRecovery
+              try:
+                egpu_recovery = EgpuRecovery(usbgpu_pkl_path, vipc_client_main.width, vipc_client_main.height)
+                if not usbgpu_model_loaded:
+                  egpu_recovery.failed(RuntimeError("AMD failed with 1"))
+              except Exception:
+                cloudlog.exception('eGPU background recovery unavailable')"""
+
+              # 修正多行字串縮排以匹配原始碼的 2 格縮排
+              old_b_clean = "\n".join(line[10:] if line.startswith("          ") else line for line in old_b.splitlines())
+              new_b_clean = "\n".join(line[10:] if line.startswith("          ") else line for line in new_b.splitlines())
+
+              if old_b_clean in txt:
+                  txt = txt.replace(old_b_clean, new_b_clean, 1)
+              return txt
+
+          patch_file("openpilot/selfdrive/modeld/modeld.py", "4.1 modeld 開機失敗背景恢復與 25s 超時", patch_modeld)
           PYEOF
-
-          # 1. 套用駕駛監控超時設定 (580/590/600s)
-          sed -i \
-            -e 's/self\._VISION_POLICY_ALERT_1_TIMEOUT = 5\./self._VISION_POLICY_ALERT_1_TIMEOUT = 580./' \
-            -e 's/self\._VISION_POLICY_ALERT_2_TIMEOUT = 8\./self._VISION_POLICY_ALERT_2_TIMEOUT = 590./' \
-            -e 's/self\._VISION_POLICY_ALERT_3_TIMEOUT = 13\./self._VISION_POLICY_ALERT_3_TIMEOUT = 600./' \
-            openpilot/selfdrive/monitoring/policy.py
-
-          # 2. 套用 155W eGPU 功耗限制（launch_env.sh 與 egpu_power.py 同步設定）
-          grep -qxF 'export AM_POWER_LIMIT=130' launch_env.sh || echo 'export AM_POWER_LIMIT=130' >> launch_env.sh
-          sed -i "s/'AM_POWER_LIMIT': '150'/'AM_POWER_LIMIT': '130'/g" openpilot/selfdrive/modeld/egpu_power.py
-
-          # 3. 套用姿態遺失容錯 (vipc_dropped_frames < 3)
-          sed -i 's/vipc_dropped_frames < 1/vipc_dropped_frames < 3/g' openpilot/selfdrive/modeld/fill_model_msg.py
-
-          # 3.5 放寬 eGPU 單幀推理逾時至 2.5 秒並開機停用 USB 自動休眠
-          sed -i 's/INFERENCE_TIMEOUT = 1.0/INFERENCE_TIMEOUT = 2.5/' openpilot/selfdrive/modeld/sunny_runner.py
-          grep -q 'power/autosuspend' launch_env.sh || echo 'sudo sh -c '\''for f in /sys/bus/usb/devices/*/power/control; do echo on > "$f" 2>/dev/null; done; for f in /sys/bus/usb/devices/*/power/autosuspend; do echo -1 > "$f" 2>/dev/null; done'\'' 2>/dev/null || true' >> launch_env.sh
-
-          # 4. 套用 eGPU 背景自動恢復修正（若上游保留 egpu_recovery.py 則自動調整）
-          python3 - << 'EOF'
-          from pathlib import Path
-          p = Path("openpilot/selfdrive/modeld/egpu_recovery.py")
-          if p.exists():
-            text = p.read_text()
-            t1 = "(isinstance(error, TimeoutError) and str(error) == 'precompiled eGPU worker timed out'))"
-            r1 = "(isinstance(error, TimeoutError) and str(error) == 'precompiled eGPU worker timed out') or\n          'RuntimeError: AMD failed with 1' in str(error))"
-            if t1 in text and "RuntimeError: AMD failed with 1" not in text:
-              text = text.replace(t1, r1, 1)
-            t2 = "if available < max(2 * 1024**3, 2 * path.stat().st_size + 512 * 1024**2):"
-            r2 = "if available < max(1050 * 1024**2, path.stat().st_size + 300 * 1024**2):"
-            if t2 in text:
-              text = text.replace(t2, r2, 1)
-            p.write_text(text)
-          EOF
-
-          # 4.1. 縮短 eGPU 載入超時至 25s，並允許開機載入失敗時自動啟動背景恢復
-          python3 -c "import base64; exec(base64.b64decode('ZnJvbSBwYXRobGliIGltcG9ydCBQYXRoCmltcG9ydCByZQpwID0gUGF0aCgib3BlbnBpbG90L3NlbGZkcml2ZS9tb2RlbGQvbW9kZWxkLnB5IikKaWYgcC5leGlzdHMoKToKICB0ID0gcC5yZWFkX3RleHQoKQogIHQgPSByZS5zdWIociJeVVNCR1BVX01PREVMX0xPQURfVElNRU9VVFxzKj1ccypcZCsiLCAiVVNCR1BVX01PREVMX0xPQURfVElNRU9VVCA9IDI1IiwgdCwgZmxhZ3M9cmUuTVVMVElMSU5FKQogIG9sZF9iID0gJycnICBlZ3B1X3JlY292ZXJ5ID0gTm9uZQogIGludGVybmFsX25lZWRzX3Jlc2V0ID0gRmFsc2UKICBpZiB1c2JncHVfbW9kZWxfbG9hZGVkIGFuZCBwcmVjb21waWxlZDoKICAgIGZyb20gb3BlbnBpbG90LnNlbGZkcml2ZS5tb2RlbGQuZWdwdV9yZWNvdmVyeSBpbXBvcnQgRWdwdVJlY292ZXJ5CiAgICB0cnk6CiAgICAgIGVncHVfcmVjb3ZlcnkgPSBFZ3B1UmVjb3ZlcnkodXNiZ3B1X3BrbF9wYXRoLCB2aXBjX2NsaWVudF9tYWluLndpZHRoLCB2aXBjX2NsaWVudF9tYWluLmhlaWdodCkKICAgIGV4Y2VwdCBFeGNlcHRpb246CiAgICAgIGNsb3VkbG9nLmV4Y2VwdGlvbignZUdQVSBiYWNrZ3JvdW5kIHJlY292ZXJ5IHVuYXZhaWxhYmxlJyknJycKICBuZXdfYiA9ICcnJyAgZWdwdV9yZWNvdmVyeSA9IE5vbmUKICBpbnRlcm5hbF9uZWVkc19yZXNldCA9IEZhbHNlCiAgaWYgVVNCR1BVIGFuZCAodXNiZ3B1X21vZGVsX2xvYWRlZCBvciBwYXJhbXMuZ2V0X2Jvb2woIlVzYkdwdVN0YXJ0dXBGYWlsZWQiKSk6CiAgICBmcm9tIG9wZW5waWxvdC5zZWxmZHJpdmUubW9kZWxkLmVncHVfcmVjb3ZlcnkgaW1wb3J0IEVncHVSZWNvdmVyeQogICAgdHJ5OgogICAgICBlZ3B1X3JlY292ZXJ5ID0gRWdwdVJlY292ZXJ5KHVzYmdwdV9wa2xfcGF0aCwgdmlwY19jbGllbnRfbWFpbi53aWR0aCwgdmlwY19jbGllbnRfbWFpbi5oZWlnaHQpCiAgICAgIGlmIG5vdCB1c2JncHVfbW9kZWxfbG9hZGVkOgogICAgICAgIGVncHVfcmVjb3ZlcnkuZmFpbGVkKFJ1bnRpbWVFcnJvcigiQU1EIGZhaWxlZCB3aXRoIDEiKSkKICAgIGV4Y2VwdCBFeGNlcHRpb246CiAgICAgIGNsb3VkbG9nLmV4Y2VwdGlvbignZUdQVSBiYWNrZ3JvdW5kIHJlY292ZXJ5IHVuYXZhaWxhYmxlJyknJycKICBhc3NlcnQgb2xkX2IgaW4gdCwgIm9sZF9iIG5vdCBmb3VuZCIKICB0ID0gdC5yZXBsYWNlKG9sZF9iLCBuZXdfYiwgMSkKICBwLndyaXRlX3RleHQodCkK'))"
-
-          # 4.2. 套用 eGPU 單次瞬斷自癒（清除 AMD error_state 並 hold 住單幀，避免炸穿 worker 跳紅字警告）
-          python3 - << 'EOF'
-          import textwrap
-          from pathlib import Path
-          Path("openpilot/selfdrive/modeld/egpu_output_recovery.py").write_text(textwrap.dedent('''"""One missing eGPU publication with rollback; never relabel an old prediction."""
-          import time
-
-          from openpilot.selfdrive.modeld.output_validation import NonFiniteModelOutput, validate_compiled_output
-
-          MAX_HOLD_SECONDS = .100
-
-          class RepeatedInvalidModelOutput(ValueError):
-            pass
-
-          def _clear_amd_error_state(runtime):
-            try:
-              from tinygrad import Device
-              dev = Device[getattr(runtime, "device", "AMD")]
-              if hasattr(dev, "error_state"):
-                dev.error_state.host.view(fmt="q")[0] = 0
-            except Exception:
-              pass
-
-          def _is_transient_amd_error(exc):
-            return isinstance(exc, RuntimeError) and "AMD failed with 1" in str(exc)
-
-          class OutputRecovery:
-            def __init__(self, runtime, count, report, clock=time.monotonic):
-              self.runtime, self.count, self.report, self.clock = runtime, count, report, clock
-              self.last_good = None
-              self.failures = 0
-              runtime.init_recovery_state()
-
-            def _handle_transient_failure(self, exc, prefix="two consecutive invalid eGPU outputs"):
-              self.failures += 1
-              if self.failures >= 2:
-                raise RepeatedInvalidModelOutput(f"{prefix}: {exc}") from exc
-              if self.last_good is None or not 0 <= self.clock() - self.last_good <= MAX_HOLD_SECONDS:
-                raise
-              self.runtime.restore_recovery_state()
-              if not 0 <= self.clock() - self.last_good <= MAX_HOLD_SECONDS:
-                raise
-              self.report("precompiledOutputHeld", consecutive=self.failures, error=str(exc))
-              return None
-
-            def run(self):
-              try:
-                result = self.runtime.run()
-              except RuntimeError as exc:
-                if not _is_transient_amd_error(exc):
-                  raise
-                _clear_amd_error_state(self.runtime)
-                return self._handle_transient_failure(exc, prefix="two consecutive transient AMD errors")
-
-              try:
-                validate_compiled_output(result, self.count)
-              except NonFiniteModelOutput as exc:
-                return self._handle_transient_failure(exc)
-
-              self.runtime.save_recovery_state()
-              self.last_good = self.clock()
-              if self.failures:
-                self.report("precompiledOutputRecovered", consecutive=self.failures)
-              self.failures = 0
-              return result
-          '''))
-          EOF
-
-          # 4.3. 啟用 Comma 4 (mici) 的 LocalWarpRuntime，降低 USB4 影像傳輸頻寬負載
-          sed -i "s/('tici', 'tizi')/('tici', 'tizi', 'mici')/g" openpilot/selfdrive/modeld/local_gpu_warp.py
-
-          # 4.4. 套用 sunny_worker.py 單次瞬斷自癒
-          python3 -c "import base64; exec(base64.b64decode('ZnJvbSBwYXRobGliIGltcG9ydCBQYXRoCnAgPSBQYXRoKCJvcGVucGlsb3Qvc2VsZmRyaXZlL21vZGVsZC9zdW5ueV93b3JrZXIucHkiKQp0ID0gcC5yZWFkX3RleHQoKQpvbGQgPSAiICAgICAgICBvdXRwdXQgPSBlbmdpbmUucnVuKGZyYW1lcywgKmNtZClcbiAgICAgICAgaWYgZW5naW5lLmNoZXN0bnV0IGFuZCBEZXZpY2VbJ0FNRCddLmVycm9yX3N0YXRlLmhvc3QudmlldyhmbXQ9J3EnKVswXTpcbiAgICAgICAgICByYWlzZSBSdW50aW1lRXJyb3IoJ0FNRCBydW50aW1lIGVycm9yJylcbiAgICAgICAgY29ubi5zZW5kKChUcnVlLCBvdXRwdXQpKSIKbmV3ID0gIiAgICAgICAgdHJ5OlxuICAgICAgICAgIG91dHB1dCA9IGVuZ2luZS5ydW4oZnJhbWVzLCAqY21kKVxuICAgICAgICAgIGlmIGVuZ2luZS5jaGVzdG51dCBhbmQgRGV2aWNlWydBTUQnXS5lcnJvcl9zdGF0ZS5ob3N0LnZpZXcoZm10PSdxJylbMF06XG4gICAgICAgICAgICByYWlzZSBSdW50aW1lRXJyb3IoJ0FNRCBmYWlsZWQgd2l0aCAxJylcbiAgICAgICAgZXhjZXB0IFJ1bnRpbWVFcnJvciBhcyBleGM6XG4gICAgICAgICAgaWYgbm90IChlbmdpbmUuY2hlc3RudXQgYW5kICdBTUQgZmFpbGVkJyBpbiBzdHIoZXhjKSk6IHJhaXNlXG4gICAgICAgICAgdHJ5OiBEZXZpY2VbJ0FNRCddLmVycm9yX3N0YXRlLmhvc3QudmlldyhmbXQ9J3EnKVswXSA9IDBcbiAgICAgICAgICBleGNlcHQgRXhjZXB0aW9uOiBwYXNzXG4gICAgICAgICAgZiA9IGdldGF0dHIoZW5naW5lLCAnX2YnLCAwKSArIDFcbiAgICAgICAgICBlbmdpbmUuX2YgPSBmXG4gICAgICAgICAgaWYgZiA+PSAyIG9yIG5vdCAoMCA8PSB0aW1lLm1vbm90b25pYygpIC0gZ2V0YXR0cihlbmdpbmUsICdfbGcnLCAwKSA8PSAwLjEwMCk6IHJhaXNlXG4gICAgICAgICAgY29ubi5zZW5kKChUcnVlLCBOb25lKSlcbiAgICAgICAgICBjb250aW51ZVxuICAgICAgICBlbmdpbmUuX2YgPSAwXG4gICAgICAgIGVuZ2luZS5fbGcgPSB0aW1lLm1vbm90b25pYygpXG4gICAgICAgIGNvbm4uc2VuZCgoVHJ1ZSwgb3V0cHV0KSkiCmlmIG9sZCBpbiB0OiBwLndyaXRlX3RleHQodC5yZXBsYWNlKG9sZCwgbmV3LCAxKSkK'))"
-
-          # 4.45. 放寬 sunny_runner.py 單幀推論超時上限至 0.50s，避免停紅燈排程抖動誤報
-          sed -i 's/INFERENCE_TIMEOUT = 1.0/INFERENCE_TIMEOUT = 1.0/g' openpilot/selfdrive/modeld/sunny_runner.py
-
-          # 4.5. 套用外接 USB HUD 繁體中文化與中文字型碼點補丁
-          python3 custom_remote/hud_zhtw.py
-
-          # 5. 寫入個人專屬 README.md
-          TW_TIME=$(TZ=Asia/Taipei date "+%Y-%m-%d %H:%M:%S")
-          UP_REV=$(git rev-parse --short upstream/carrot-wip)
-          export TW_TIME UP_REV
-          python3 - << 'EOF'
-          import os, textwrap
-          from pathlib import Path
-          Path("README.md").write_text(textwrap.dedent(f"""\
-          # my-carrot (ivantanking/openpilot) ｜繁體中文個人客製分支
-
-          - **最近自動同步時間：** {os.environ['TW_TIME']} (台灣時間)
-          - **目前同步上游版本：** `{os.environ['UP_REV']}`
-
-          本倉庫（`ivantanking/openpilot` · `my-carrot`）基於 TonyBinheWu/sunnypilot (`carrot-wip`) 持續透過 GitHub Actions 每 2 小時自動同步上游更新，並自動套用針對 **Comma 4 (`mici`) + Chestnut eGPU + 2020 Lexus ES300h** 實車驗證的專屬最佳化補丁。
-
-          ---
-
-          ## 本分支專屬客製化項目（`sync.yml` 自動套用）
-
-          | 項目 | 修改檔案 | 調整內容與實車用途 |
-          | :--- | :--- | :--- |
-          | **eGPU 功耗上限與防休眠** | `launch_env.sh`<br>`openpilot/selfdrive/modeld/egpu_power.py` | 將 Toyota / Lexus 車系預設 `AM_POWER_LIMIT` 調整為 **`130`**，並停用 USB 自動休眠（`autosuspend=-1`），兼顧冷開機穩定度與原地停等紅燈不斷線。 |
-          | **eGPU 單幀瞬斷自癒與超時放寬** | `openpilot/selfdrive/modeld/sunny_worker.py`<br>`openpilot/selfdrive/modeld/sunny_runner.py`<br>`openpilot/selfdrive/modeld/egpu_output_recovery.py` | 捕捉單次 `AMD failed with 1` 並歸零 `error_state` 沿用上一幀（100ms 內無感自癒），並將 `INFERENCE_TIMEOUT` 放寬至 **`1.0s`**，消除停等紅燈喚醒與系統記憶體回收時的誤報。 |
-          | **Comma 4 本機預先裁剪** | `openpilot/selfdrive/modeld/local_gpu_warp.py` | 將 Comma 4 (`mici`) 納入 `use_local_warp()`，由本機高通晶片先完成影像變形裁剪，大幅降低 USB4 傳輸頻寬壓力。 |
-          | **eGPU 背景自動恢復** | `openpilot/selfdrive/modeld/egpu_recovery.py` | 將 `RuntimeError: AMD failed with 1` 納入重試清單，並針對 Comma 4（3.52 GB RAM）將背景恢復記憶體門檻下調至 **`1050 MB`**。 |
-          | **姿態與視覺丟幀容錯** | `openpilot/selfdrive/modeld/fill_model_msg.py` | 將 `vipc_dropped_frames` 容錯門檻由 `< 1` 放寬至 **`< 3`**，減少瞬間排程抖動造成的誤判退出。 |
-          | **駕駛監控（DM）超時放寬** | `openpilot/selfdrive/monitoring/policy.py` | 調整視覺監控告警超時為 **`580s / 590s / 600s`**，減少長途行駛誤報干擾。 |
-          | **外接 USB HUD 繁體中文化** | `custom_remote/hud_zhtw.py` | 自動將外接 HUD 介面與字型碼點轉換為繁體中文顯示。 |
-          | **遠端控制與即時監看** | `custom_remote/cam_stream.py`<br>`custom_remote/install_services.sh` | 整合 Tailscale 內網穿透與三鏡頭網頁串流（支援夜視增亮、高畫質截圖、電瓶電壓、自動休眠與遠端重啟/關機）。 |
-
-          ---
-
-          ## 安裝與更新方式
-
-          * **快速安裝短網址（Comma 3 / 3X / 4）：**
-            `is.gd/ivanc4`
-          * **完整安裝網址：**
-            `installer.comma.ai/ivantanking/my-carrot`
-          * **上游版本與完整中文說明：**
-            本專案每 2 小時自動同步 `TonyBinheWu/sunnypilot` (`carrot-wip`) 的繁體中文介面、CarrotAssist、FormosaLink、台灣離線地圖與道路辨識功能。
-
-          ---
-
-          ## 遠端控制與一鍵恢復指南
-
-          ### 1. 日常遠端操作（需開啟手機/電腦 Tailscale App）
-
-          | 服務項目 | Comma 4 (`comma-f55c7178`) | Comma 3X (`comma-4a018489`) |
-          | :--- | :--- | :--- |
-          | **三鏡頭監看 / 夜視 / 電壓** | `http://100.71.246.5:8088` | `http://100.109.189.12:8088` |
-          | **CarrotPilot 網頁調參** | `http://100.71.246.5:7000` | `http://100.109.189.12:7000` |
-          | **行車影片回放 (Fleet)** | `http://100.71.246.5:8082` | `http://100.109.189.12:8082` |
-          | **SSH 遠端終端機連線** | `ssh comma@100.71.246.5` | `ssh comma@100.109.189.12` |
-
-          ### 2. 未來刷機或重裝系統後的「一鍵恢復指令」
-          只要重新安裝並拉下 `my-carrot` 分支後，在終端機執行這一行即可全自動下載、部署並啟動所有背景服務：
-          ```bash
-          bash /data/openpilot/custom_remote/install_services.sh
-          ```
-
-          ---
-
-          ## 安全與法律聲明
-
-          本分支為個人研究與實車測試用途之開源駕駛輔助軟體（基於 openpilot MIT License），並非經認證的自動駕駛產品。使用時請務必遵守當地交通法規，雙手隨時準備接管車輛控制，並自行承擔使用風險。
-          """))
-          EOF
-
-          # 將所有客製化檔案加入暫存並建立 Commit
-          for f in \
-            README.md \
-            launch_env.sh \
-            openpilot/selfdrive/modeld/fill_model_msg.py \
-            openpilot/selfdrive/monitoring/policy.py \
-            openpilot/selfdrive/modeld/egpu_power.py \
-            openpilot/selfdrive/modeld/modeld.py \
-            openpilot/selfdrive/modeld/egpu_recovery.py \
-            openpilot/selfdrive/modeld/egpu_output_recovery.py \
-            openpilot/selfdrive/modeld/local_gpu_warp.py \
-            openpilot/selfdrive/modeld/sunny_worker.py \
-            openpilot/selfdrive/modeld/sunny_runner.py \
-            openpilot/selfdrive/carrot/cluster/cluster_display.py \
-            openpilot/selfdrive/carrot/cluster/cluster_git_status.py \
-            openpilot/selfdrive/carrot/cluster/cluster_renderer.py \
-            openpilot/selfdrive/carrot/cluster/render_gear_screens.py; do
-            [ -f "$f" ] && git add "$f"
-          done
-          if ! git diff --cached --quiet; then
-            git commit -m "Auto-apply custom patches and README (DM timeout, 155W eGPU, pose drop, eGPU recovery)"
-          fi
-
-          # 正常推送回您的 my-carrot 分支（不使用 --force，保持歷史連續）
-          git push origin my-carrot
