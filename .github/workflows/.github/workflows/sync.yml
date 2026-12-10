@@ -29,11 +29,9 @@ jobs:
           git remote remove upstream 2>/dev/null || true
           git remote add upstream "https://${HOST}/${OWNER}/${REPO}.git"
 
-          # 同步上游 carrot-wip 分支並保留本地歷史
           git fetch upstream carrot-wip
           git merge upstream/carrot-wip -X theirs --no-edit
 
-          # 透過 Python 統一執行所有高容錯補丁
           python3 - << 'PYEOF'
           import re
           from pathlib import Path
@@ -51,7 +49,6 @@ jobs:
               else:
                   print(f"[WARN/UNCHANGED] {name}: 目標字串未變更或上游已內建")
 
-          # 0. 修正 fetch 規則、功耗上限與 USB 防休眠
           def patch_launch_env(txt: str) -> str:
               fix_git = 'git -C /data/openpilot config --replace-all remote.origin.fetch "+refs/heads/my-carrot:refs/remotes/origin/my-carrot" 2>/dev/null || true'
               if fix_git not in txt:
@@ -68,39 +65,34 @@ jobs:
                   txt = txt.rstrip() + "\n" + fix_usb + "\n"
               return txt
 
-          patch_file("launch_env.sh", "0 & 2 & 3.5. launch_env 設定 (Fetch / 130W / USB防休眠)", patch_launch_env)
+          patch_file("launch_env.sh", "0 & 2 & 3.5. launch_env 設定", patch_launch_env)
 
-          # 1. 駕駛監控超時設定 (580/590/600s)
           def patch_dm(txt: str) -> str:
               txt = re.sub(r"(self\._VISION_POLICY_ALERT_1_TIMEOUT\s*=\s*)\d+\.", r"\g<1>580.", txt)
               txt = re.sub(r"(self\._VISION_POLICY_ALERT_2_TIMEOUT\s*=\s*)\d+\.", r"\g<1>590.", txt)
               txt = re.sub(r"(self\._VISION_POLICY_ALERT_3_TIMEOUT\s*=\s*)\d+\.", r"\g<1>600.", txt)
               return txt
 
-          patch_file("openpilot/selfdrive/monitoring/policy.py", "1. 駕駛監控超時 (580/590/600s)", patch_dm)
+          patch_file("openpilot/selfdrive/monitoring/policy.py", "1. 駕駛監控超時", patch_dm)
 
-          # 2. egpu_power.py 功耗限制同步改為 130
           patch_file(
               "openpilot/selfdrive/modeld/egpu_power.py",
               "2. egpu_power.py 功耗上限 130",
               lambda t: re.sub(r"('AM_POWER_LIMIT'\s*:\s*)'\d+'", r"\g<1>'130'", t)
           )
 
-          # 3. 相機掉幀容錯 (vipc_dropped_frames < 3)
           patch_file(
               "openpilot/selfdrive/modeld/fill_model_msg.py",
-              "3. 相機掉幀容錯 (< 3)",
+              "3. 相機掉幀容錯",
               lambda t: t.replace("vipc_dropped_frames < 1", "vipc_dropped_frames < 3")
           )
 
-          # 3.5 放寬 eGPU 推論超時至 2.5 秒
           patch_file(
               "openpilot/selfdrive/modeld/sunny_runner.py",
               "3.5 推論超時放寬至 2.5s",
               lambda t: re.sub(r"(INFERENCE_TIMEOUT\s*=\s*)\d+(\.\d+)?", r"\g<1>2.5", t)
           )
 
-          # 4. eGPU 背景自動恢復修正
           def patch_egpu_recovery(txt: str) -> str:
               t1 = "(isinstance(error, TimeoutError) and str(error) == 'precompiled eGPU worker timed out'))"
               r1 = "(isinstance(error, TimeoutError) and str(error) == 'precompiled eGPU worker timed out') or\n          'RuntimeError: AMD failed with 1' in str(error))"
@@ -113,9 +105,8 @@ jobs:
                   txt = txt.replace(t2, r2, 1)
               return txt
 
-          patch_file("openpilot/selfdrive/modeld/egpu_recovery.py", "4. eGPU 背景恢復條件與記憶體門檻", patch_egpu_recovery)
+          patch_file("openpilot/selfdrive/modeld/egpu_recovery.py", "4. eGPU 背景恢復修正", patch_egpu_recovery)
 
-          # 4.1 縮短 eGPU 載入超時至 25s，並允許開機失敗時觸發背景恢復
           def patch_modeld(txt: str) -> str:
               txt = re.sub(r"^USBGPU_MODEL_LOAD_TIMEOUT\s*=\s*\d+", "USBGPU_MODEL_LOAD_TIMEOUT = 25", txt, flags=re.M)
 
@@ -150,10 +141,9 @@ jobs:
                   txt = txt.replace(old_b, new_b, 1)
               return txt
 
-          patch_file("openpilot/selfdrive/modeld/modeld.py", "4.1 modeld 開機失敗背景恢復與 25s 超時", patch_modeld)
+          patch_file("openpilot/selfdrive/modeld/modeld.py", "4.1 modeld 開機失敗背景恢復", patch_modeld)
           PYEOF
 
-          # 5. 使用 printf 更新 README.md 避免縮排錯誤
           TW_TIME=$(TZ='Asia/Taipei' date '+%Y-%m-%d %H:%M:%S')
           UP_REV=$(git rev-parse --short upstream/carrot-wip)
           printf "# ivantanking/openpilot (my-carrot)\n\n- **Last Sync (Taiwan Time)**: %s (UTC+8)\n- **Upstream Commit**: \`%s\` (\`TonyBinheWu/sunnypilot@carrot-wip\`)\n" "$TW_TIME" "$UP_REV" > README.md
