@@ -1,3 +1,23 @@
+name: Sync Upstream Carrot-WIP
+
+on:
+  schedule:
+    - cron: '0 */2 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout my-carrot
+        uses: actions/checkout@v4
+        with:
+          ref: my-carrot
+          fetch-depth: 0
+
       - name: Sync upstream and apply custom patches
         run: |
           git config user.name "github-actions[bot]"
@@ -99,37 +119,50 @@
           def patch_modeld(txt: str) -> str:
               txt = re.sub(r"^USBGPU_MODEL_LOAD_TIMEOUT\s*=\s*\d+", "USBGPU_MODEL_LOAD_TIMEOUT = 25", txt, flags=re.M)
 
-              # 若上游已包含 UsbgpuStartupFailed，則不重複修改
               if "UsbgpuStartupFailed" in txt:
                   return txt
 
-              old_b = """  egpu_recovery = None
-            internal_needs_reset = False
-            if usbgpu_model_loaded and precompiled:
-              from openpilot.selfdrive.modeld.egpu_recovery import EgpuRecovery
-              try:
-                egpu_recovery = EgpuRecovery(usbgpu_pkl_path, vipc_client_main.width, vipc_client_main.height)
-              except Exception:
-                cloudlog.exception('eGPU background recovery unavailable')"""
+              old_b = "\n".join([
+                  "  egpu_recovery = None",
+                  "  internal_needs_reset = False",
+                  "  if usbgpu_model_loaded and precompiled:",
+                  "    from openpilot.selfdrive.modeld.egpu_recovery import EgpuRecovery",
+                  "    try:",
+                  "      egpu_recovery = EgpuRecovery(usbgpu_pkl_path, vipc_client_main.width, vipc_client_main.height)",
+                  "    except Exception:",
+                  "      cloudlog.exception('eGPU background recovery unavailable')"
+              ])
 
-              new_b = """  egpu_recovery = None
-            internal_needs_reset = False
-            if USBGPU and (usbgpu_model_loaded or params.get_bool("UsbgpuStartupFailed")):
-              from openpilot.selfdrive.modeld.egpu_recovery import EgpuRecovery
-              try:
-                egpu_recovery = EgpuRecovery(usbgpu_pkl_path, vipc_client_main.width, vipc_client_main.height)
-                if not usbgpu_model_loaded:
-                  egpu_recovery.failed(RuntimeError("AMD failed with 1"))
-              except Exception:
-                cloudlog.exception('eGPU background recovery unavailable')"""
+              new_b = "\n".join([
+                  "  egpu_recovery = None",
+                  "  internal_needs_reset = False",
+                  "  if USBGPU and (usbgpu_model_loaded or params.get_bool(\"UsbgpuStartupFailed\")):",
+                  "    from openpilot.selfdrive.modeld.egpu_recovery import EgpuRecovery",
+                  "    try:",
+                  "      egpu_recovery = EgpuRecovery(usbgpu_pkl_path, vipc_client_main.width, vipc_client_main.height)",
+                  "      if not usbgpu_model_loaded:",
+                  "        egpu_recovery.failed(RuntimeError(\"AMD failed with 1\"))",
+                  "    except Exception:",
+                  "      cloudlog.exception('eGPU background recovery unavailable')"
+              ])
 
-              # 修正多行字串縮排以匹配原始碼的 2 格縮排
-              old_b_clean = "\n".join(line[10:] if line.startswith("          ") else line for line in old_b.splitlines())
-              new_b_clean = "\n".join(line[10:] if line.startswith("          ") else line for line in new_b.splitlines())
-
-              if old_b_clean in txt:
-                  txt = txt.replace(old_b_clean, new_b_clean, 1)
+              if old_b in txt:
+                  txt = txt.replace(old_b, new_b, 1)
               return txt
 
           patch_file("openpilot/selfdrive/modeld/modeld.py", "4.1 modeld 開機失敗背景恢復與 25s 超時", patch_modeld)
           PYEOF
+
+          # 5. 更新 README.md 台灣時間與上游版本號並推送
+          TW_TIME=$(TZ='Asia/Taipei' date '+%Y-%m-%d %H:%M:%S')
+          UP_REV=$(git rev-parse --short upstream/carrot-wip)
+          cat << EOF > README.md
+          # ivantanking/openpilot (my-carrot)
+
+          - **Last Sync (Taiwan Time)**: ${TW_TIME} (UTC+8)
+          - **Upstream Commit**: \`${UP_REV}\` (\`TonyBinheWu/sunnypilot@carrot-wip\`)
+          EOF
+
+          git add -A
+          git diff --staged --quiet || git commit -m "chore: sync carrot-wip (${UP_REV}) @ ${TW_TIME}"
+          git push origin my-carrot
