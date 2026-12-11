@@ -25,9 +25,10 @@ jobs:
           git remote remove upstream 2>/dev/null || true
           git remote add upstream "https://github.com"
           git fetch upstream carrot-wip
-          git merge upstream/carrot-wip -X theirs --no-edit
-          git rm -rf .github/workflows
-          git checkout HEAD^1 -- .github/workflows
+          git merge --squash -X theirs upstream/carrot-wip
+          git reset HEAD -- .github/workflows
+          git checkout -- .github/workflows
+          git clean -fd .github/workflows
           python3 custom/patch_carrot.py
           TW_TIME=$(TZ='Asia/Taipei' date '+%Y-%m-%d %H:%M:%S')
           UP_REV=$(git rev-parse --short upstream/carrot-wip)
