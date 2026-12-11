@@ -47,7 +47,7 @@ SIMULATION = os.getenv('SIMULATION') == '1'
 LAT_SMOOTH_SECONDS = 0.0
 LONG_SMOOTH_SECONDS = 0.3
 MIN_LAT_CONTROL_SPEED = 0.3
-USBGPU_MODEL_LOAD_TIMEOUT = 120
+USBGPU_MODEL_LOAD_TIMEOUT = 25
 USBGPU_DISCOVERY_GRACE_SECONDS = 5.0
 USBGPU_DISCOVERY_POLL_INTERVAL = 0.1
 USBGPU_INIT_ATTEMPTS = 6
@@ -460,10 +460,12 @@ def main(demo=False):
   usbgpu_startup_pending = usbgpu_model_loaded
   egpu_recovery = None
   internal_needs_reset = False
-  if usbgpu_model_loaded and precompiled:
+  if USBGPU and (usbgpu_model_loaded or params.get_bool("UsbgpuStartupFailed")):
     from openpilot.selfdrive.modeld.egpu_recovery import EgpuRecovery
     try:
       egpu_recovery = EgpuRecovery(usbgpu_pkl_path, vipc_client_main.width, vipc_client_main.height)
+      if not usbgpu_model_loaded:
+        egpu_recovery.failed(RuntimeError("AMD failed with 1"))
     except Exception:
       cloudlog.exception('eGPU background recovery unavailable')
   if not usbgpu_startup_pending and lat2v is None:

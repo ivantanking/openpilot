@@ -1,5 +1,6 @@
 from openpilot.system.ui.lib.multilang import tr
 import time
+from functools import cached_property
 import numpy as np
 import pyray as rl
 from openpilot.cereal import messaging, car, log
@@ -169,8 +170,7 @@ class AugmentedRoadView(CameraView):
 
     self._model_renderer = ModelRenderer()
     from openpilot.selfdrive.ui.layout_profile import device_layout
-    from openpilot.selfdrive.ui.onroad.reality_scene import RealityScene
-    self._reality = RealityScene(device_layout("c4"), font=gui_app.font(FontWeight.DISPLAY), translate=tr, compact_chase=True)
+    self._scene_profile = device_layout("c4")
     self._hud_renderer = HudRenderer()
     self._alpamayo_caption = AlpamayoCaption()
     self._overlay_state = OverlayState()
@@ -194,6 +194,13 @@ class AugmentedRoadView(CameraView):
     # uiDebug.plotMode용 ShowPlotMode 캐시 — 파일 읽기라 매 프레임 금지, ~2초 스로틀
     self._plot_mode = 0
     self._plot_mode_next_t = 0.0
+
+  @cached_property
+  def _reality(self):
+    from openpilot.selfdrive.ui.onroad.reality_scene import RealityScene
+    scene = RealityScene(self._scene_profile, font=gui_app.font(FontWeight.DISPLAY), translate=tr, compact_chase=True)
+    scene.inset_map = False
+    return scene
 
   def _refresh_plot_mode(self, now: float) -> None:
     if now < self._plot_mode_next_t:
@@ -250,11 +257,18 @@ class AugmentedRoadView(CameraView):
       self._switch_stream_if_needed(ui_state.sm)
       self._update_calibration()
 
-    # Create inner content area with border padding
+    _t = time.monotonic()
+    alert_to_render, not_animating_out = self._alert_renderer.will_render()
+    alert_ms += (time.monotonic() - _t) * 1000.0
+    # Keep the traffic-light / confidence rail outside both panes.
+    available = self.rect.width - SIDE_PANEL_WIDTH
+    split = (ui_state.started and not self._suppress_camera_for_cluster and alert_to_render is None and
+             self._reality.update_map(ui_state, start_draw, split=True))
+    road_width = available / 2 if split else available
     self._content_rect = rl.Rectangle(
       self.rect.x,
       self.rect.y,
-      self.rect.width - SIDE_PANEL_WIDTH,
+      road_width,
       self.rect.height,
     )
 
@@ -268,7 +282,7 @@ class AugmentedRoadView(CameraView):
     )
 
     view = ui_state.driving_scene_view
-    reality = (view in (0, 2) or (view == -1 and bool(self._reality.style["scene_style"]))) and not self._suppress_camera_for_cluster
+    reality = not self._suppress_camera_for_cluster and (view in (0, 2) or (view == -1 and bool(self._scene_profile["scene_style"])))
     road_view_mode = 1 if view == 1 else self._road_view_mode()
     _t = time.monotonic()
     if reality or self._suppress_camera_for_cluster or road_view_mode in (2, 3):
@@ -302,10 +316,6 @@ class AugmentedRoadView(CameraView):
       rl.draw_texture_ex(self._fade_texture, rl.Vector2(self._content_rect.x, self._content_rect.y), 0.0, 1.0, rl.WHITE)
       extras_ms += (time.monotonic() - _t) * 1000.0
 
-    _t = time.monotonic()
-    alert_to_render, not_animating_out = self._alert_renderer.will_render()
-    alert_ms += (time.monotonic() - _t) * 1000.0
-
     self._hud_renderer.set_can_draw_top_icons(alert_to_render is None)
     self._hud_renderer.set_wheel_critical_icon(alert_to_render is not None and not not_animating_out and
                                                alert_to_render.visual_alert == car.CarControl.HUDControl.VisualAlert.steerRequired)
@@ -331,6 +341,9 @@ class AugmentedRoadView(CameraView):
 
     # End clipping region
     rl.end_scissor_mode()
+
+    if split:
+      self._reality.draw_split_map(rl.Rectangle(self.rect.x + road_width, self.rect.y, road_width, self.rect.height))
 
     # Custom UI extension point - add custom overlays here
     # Use self._content_rect for positioning within camera bounds
@@ -374,6 +387,11 @@ class AugmentedRoadView(CameraView):
     timing.finish()
 
   def close(self):
+    scene = self.__dict__.get('_reality')
+    if scene is not None and scene.texture is not None:
+      rl.unload_texture(scene.texture)
+      scene.texture = None
+      scene.image_time = 0
     self._alpamayo_caption.close()
     self._model_renderer._overlay.close()
     self._hud_renderer._overlay.close()

@@ -317,6 +317,8 @@
           "params": [
             "CanfdHDA2",
             "HyundaiCanfdClusterDirectTx",
+            "CanfdBlinkerKick",
+            "CanfdBlinkerKickMode",
             "CanfdBlinkerControl",
             "CanfdBlinkerTest",
             "CanfdDebug",
@@ -1933,6 +1935,64 @@
     },
     {
       "group": "시작",
+      "name": "CanfdBlinkerKick",
+      "title": "Panda/SPAS 방향지시등 출력",
+      "descr": "지원되는 카메라 SCC CAN-FD 배선만 사용합니다. 다음 주행 시작 시 적용됩니다.",
+      "egroup": "START",
+      "etitle": "Panda/SPAS indicator output",
+      "edescr": "Requires camera SCC CAN-FD wiring, verified SPAS and stalk signals. Enable before starting a drive. The driver lever takes priority.",
+      "cgroup": "启动设置",
+      "ctitle": "Panda/SPAS 转向灯输出",
+      "cdescr": "仅限摄像头 SCC CAN-FD 接线，需确认原车 SPAS 及拨杆信号。下一次行车启动生效，驾驶员拨杆优先。",
+      "tgroup": "啟動設定",
+      "ttitle": "Panda/SPAS 方向燈輸出",
+      "tdescr": "限鏡頭端 SCC CAN-FD 接線，需確認原車 SPAS 與撥桿訊號。預設關閉，開啟後下次行車啟動生效。駕駛撥桿優先。啟用期間停用外接方向燈輸出及舊版測試模式。",
+      "min": 0,
+      "max": 1,
+      "default": 0,
+      "risk": "high"
+    },
+    {
+      "group": "시작",
+      "name": "CanfdBlinkerKickMode",
+      "title": "Panda/SPAS 송신 방식",
+      "descr": "현재 펌웨어는 ECU 응답이 필요합니다. 피기백을 선택하면 출력이 중지됩니다.",
+      "egroup": "START",
+      "etitle": "Panda/SPAS send mode",
+      "edescr": "Requires ECU acknowledgement and stock traffic to stop. Piggyback requires different firmware and inhibits output on this build.",
+      "cgroup": "启动设置",
+      "ctitle": "Panda/SPAS 发送方式",
+      "cdescr": "默认需 ECU 应答并确认原车停止发送。本版固件不支持搭载，选用后停止输出。",
+      "tgroup": "啟動設定",
+      "ttitle": "Panda/SPAS 發送方式",
+      "tdescr": "預設需 ECU 確認且原廠停止傳送。本版韌體尚未支援搭載發送，選用後會停止輸出。",
+      "min": 0,
+      "max": 1,
+      "default": 0,
+      "risk": "high",
+      "control": "select",
+      "unit": 1,
+      "options": {
+        "ko": [
+          "ECU 응답 필수",
+          "피기백 미지원"
+        ],
+        "en": [
+          "ECU acknowledgement required",
+          "Piggyback unavailable"
+        ],
+        "zh": [
+          "必须有 ECU 应答",
+          "搭载发送（未支持）"
+        ],
+        "zh-tw": [
+          "需 ECU 回應",
+          "搭載發送（尚未支援）"
+        ]
+      }
+    },
+    {
+      "group": "시작",
       "name": "CanfdBlinkerControl",
       "title": "CAN-FD SPAS 깜박이 사용(시험)",
       "descr": "ECAN의 SPAS1/2 규격과 운전자 입력이 확인되는 현대·기아·제네시스 CAN-FD 차량에서 콤마로 깜박이를 제어합니다. 기본 꺼짐이며 변경 후 재부팅해야 합니다. 선택하면 Jetson USB2CAN 깜박이 경로는 중지됩니다. 깜박이 요청 중 주차 ECU를 잠시 정지하고 종료 후 복구합니다. 기존 자동 깜박이 제어 단계가 적용되며 차종별 실차 확인이 필요합니다.",
@@ -3440,16 +3500,16 @@
       "group": "차량간격",
       "name": "SunnyVisionCurve",
       "title": "비전 커브 감속",
-      "descr": "모델 + 차간거리 제어에서 다음 주행부터 적용. 모델의 예상 횡가속도에 따라 추가 감속합니다. 꺼도 모델 자체 감속은 유지됩니다.",
+      "descr": "블렌디드 모드는 모델이 예측한 커브에 맞춰 기본으로 감속합니다. 이 옵션을 켜면 ACC에서도 커브 감속을 사용할 수 있습니다. 다음 주행부터 적용됩니다.",
       "egroup": "FDIST",
       "etitle": "Vision curve assist",
-      "edescr": "Model + following planner, next drive. Apply an extra slowdown for predicted lateral acceleration. Model braking remains available when off.",
+      "edescr": "Blended mode slows for model-predicted curves by default. Enable this option to allow curve slowing in ACC as well. Takes effect on the next drive.",
       "cgroup": "跟车距离",
       "ctitle": "视觉弯速辅助",
-      "cdescr": "模型与跟车协同模式，下次行程生效。根据模型预计的横向加速度额外减速。关闭后仍保留模型自身的减速请求。",
+      "cdescr": "混合模式默认会根据模型预测的弯道减速。开启后，ACC 跟车模式也能使用弯道减速。下次行程生效。",
       "tgroup": "跟車距離",
       "ttitle": "視覺彎速輔助",
-      "tdescr": "模型與跟車協同模式，下次行程生效。依模型預估的側向加速度額外減速。關閉時仍保留模型本身的速度建議。",
+      "tdescr": "混合模式預設會依模型預測的彎道減速。開啟後，ACC 跟車模式也能使用彎道減速。下次行程生效。",
       "min": 0,
       "max": 1,
       "default": 0,

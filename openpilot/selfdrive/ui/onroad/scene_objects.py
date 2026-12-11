@@ -8,8 +8,6 @@ import time
 
 import numpy as np
 
-from openpilot.selfdrive.ui.onroad.scene_motion import SceneMotion, compatible_kind
-from openpilot.selfdrive.ui.onroad.scene_flow import CrossingFlow
 from openpilot.selfdrive.ui.onroad.scene_occupancy import camera_clock
 from openpilot.selfdrive.ui.onroad.scene_van import CameraPixels
 from openpilot.selfdrive.ui.onroad.scene_body_results import AsyncBodies, apply_results, exposure, merge_counts
@@ -64,14 +62,10 @@ def create_detector(*, compact=False):
   import logging
   from openpilot.selfdrive.ui.onroad.scene_yolox import ROAD_INPUT, YoloDetector
   try:
-    cpu = YoloDetector(side=ROAD_INPUT, adapt_to_budget=True) if compact else YoloDetector()
+    return YoloDetector(side=ROAD_INPUT, adapt_to_budget=True) if compact else YoloDetector()
   except Exception as exc:  # ONNX Runtime has independent native load/graph exception types.
     logging.getLogger(__name__).warning('YOLOX unavailable; using EfficientDet: %s', exc)
     return RoadDetector(threads=1 if compact else 2)
-  if not Path('/TICI').exists():
-    return cpu
-  from openpilot.selfdrive.ui.onroad.scene_chestnut import AutoDetector
-  return AutoDetector(cpu)
 
 
 class RoadDetector:
@@ -302,12 +296,17 @@ class Lens:
   def __init__(self, name, client, subtypes=None, *, signals=False):
     self.subtypes = subtypes
     self.name, self.client = name, client
-    self.tracker = SceneMotion()
-    self.flow = CrossingFlow()
+    self._reset_motion()
     self.signal_tracker = SignalHeads() if signals else None
     self.previous_frame = self.previous_calibration = None
     self.previous_clocks = None
     self.next_connect = 0.
+
+  def _reset_motion(self):
+    from openpilot.selfdrive.ui.onroad.scene_flow import CrossingFlow
+    from openpilot.selfdrive.ui.onroad.scene_motion import SceneMotion
+    self.tracker = SceneMotion()
+    self.flow = CrossingFlow()
 
   def capture(self, sm, occupancy, *, signal_only=False):
     client = self.client
@@ -379,8 +378,7 @@ class Lens:
     calibration_changed = (previous != calib and (not previous or not calib or len(calib) != len(previous) or
                            abs(calib[-1] - previous[-1]) > .025 or any(abs(v-p) > .004 for v,p in zip(calib[:-1], previous[:-1], strict=True))))
     if not previous or not calib or discontinuity or calibration_changed:
-      self.tracker = SceneMotion()
-      self.flow = CrossingFlow()
+      self._reset_motion()
     if self.signal_tracker is not None and (discontinuity or calibration_changed):
       self.signal_tracker = SignalHeads()
     self.previous_frame, self.previous_calibration = frame.frame, calib
@@ -400,6 +398,9 @@ class Lens:
     frame.paint_masks = tuple(box for _, box in detections)
     if self.subtypes is not None:
       detections = self.subtypes.refine(frame, detections, unscored)
+      # Accepted body work owns its snapshot. The paired observation only needs
+      # the preview and metadata after classification.
+      frame.source = None
     slots = getattr(frame, 'body_slots', None)
     for index, (kind, box) in enumerate(detections):
       x, y, w, h = box
@@ -434,6 +435,7 @@ def combine(observations):
   secondary_targets = {}
   unplaced = dict(current[0][2])
   if len(current) == 2:
+    from openpilot.selfdrive.ui.onroad.scene_motion import compatible_kind
     _, secondary, image_only = current[1]
     used = set()
 
@@ -515,18 +517,28 @@ def cluster_observations(packet, now, boot):
 
 
 class SceneCpuBudget:
-  def __init__(self, cores):
+  def __init__(self, cores, *, compact=True):
     self.cores = tuple(cores)
+    self.compact = compact
     self.resume_after = 0.
 
   def available(self, usage, sample_time, now):
     # hardwared samples CPU at 2 Hz. Check the cores this worker can actually use.
     if not self.cores or max(self.cores) >= len(usage) or not 0 <= now - sample_time < 1.5:
       return False
-    if sum(usage[c] for c in self.cores) >= 93 * len(self.cores):
-      self.resume_after = now + 2.
+    # Reserve half a core across this pool for CAN, camera and logging work.
+    if sum(100 - usage[c] for c in self.cores) <= 50:
+      if self.compact:
+        self.resume_after = now + 2.
       return False
     return now >= self.resume_after
+
+  def completed(self, backend, started, finished):
+    duration = finished - started
+    if self.compact and backend in ('cpu', 'efficientdet-cpu') and duration >= .25:
+      # One CPU exposure consumed a complete two-camera cycle. Let other
+      # processes run before admitting the next lens on a newer load sample.
+      self.resume_after = max(self.resume_after, finished + max(.55, min(2., duration)))
 
 
 def main():
@@ -545,8 +557,9 @@ def main():
   if cores:
     os.sched_setaffinity(0, cores)
   cv2.setNumThreads(1)
-  compact = HARDWARE.get_device_type() == 'mici'
-  budget = SceneCpuBudget(cores or os.sched_getaffinity(0)) if compact else None
+  device_type = HARDWARE.get_device_type()
+  compact = device_type == 'mici'
+  budget = SceneCpuBudget(cores or os.sched_getaffinity(0), compact=compact) if device_type in ('tizi', 'mici') else None
   detector, subtypes, junction, occupancy = create_detector(compact=compact), AsyncBodies(), JunctionView(), SceneOccupancy()
   services = ['liveCalibration', 'deviceState', 'roadCameraState', 'wideRoadCameraState',
               'carState', 'livePose', 'gpsLocation', 'gpsLocationExternal']
@@ -557,6 +570,7 @@ def main():
             for name, stream in (('road', VisionStreamType.VISION_STREAM_ROAD), ('wide', VisionStreamType.VISION_STREAM_WIDE_ROAD))]
   temporary = PACKET.with_suffix('.tmp')
   previous_pair = None
+  next_lens = 0
   signal_samples = {}
   while True:
     started = time.monotonic()
@@ -575,23 +589,29 @@ def main():
     occupancy.poll(started)
     observations = []
     backends = {}
-    for lens in lenses:
+    for _ in lenses:
       if budget is not None:
         sm.update(0)
         if not sm.valid['deviceState'] or not budget.available(sm['deviceState'].cpuUsagePercent,
                                                               sm.logMonoTime['deviceState'] * 1e-9, time.monotonic()):
           break
+      lens = lenses[next_lens]
+      next_lens = (next_lens + 1) % len(lenses)
       # Acquire at dispatch. A slow ROAD inference must not age the WIDE
       # image in a queue. combine() still pairs exposures within 80 ms.
       frame = lens.capture(sm, occupancy)
       if frame is None:
         continue
       if camera_clock() - frame.boot_eof * 1e-9 >= .65:
+        del frame
         continue
       paint_model = sm['modelV2'] if compact and frame.name == 'road' and sm.valid['modelV2'] and sm.alive['modelV2'] else None
+      inference_start = time.monotonic()
       tracks, unplaced = lens.classify(frame, detector)
       observations.append((frame, tracks, unplaced))
       backends[frame.name] = getattr(detector, 'last_backend', 'unknown')
+      if budget is not None:
+        budget.completed(backends[frame.name], inference_start, time.monotonic())
       detector_pub.send('sceneDetectorFrame', detector_observation(frame, backends[frame.name], len(tracks)))
       packet = combine(observations)
       packet['detectorBackends'] = {name: backends[name] for name in packet['sources']}

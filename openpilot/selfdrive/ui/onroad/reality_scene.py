@@ -322,7 +322,10 @@ def draw_signal_direction(faces, rect, style, marker):
     elevation = 740*marker.y/450
     # Overhead heads often sit above the chase view's horizon. Compress that
     # angular span smoothly instead of stacking them on the top screen edge.
-    v = 118/450 - (.23*tanh(elevation/.23) if elevation > 0 else elevation) + style['vehicle_y']/100
+    # Keep the entire viewfinder below the status row as a light passes overhead.
+    # This is display-only compression; calibrated world positions are unchanged.
+    span = .14
+    v = 118/450 - (span*tanh(elevation/span) if elevation > 0 else elevation) + style['vehicle_y']/100
   else:
     u, v = marker.x, marker.y
   unit = max(3., rect.height*.021)
@@ -331,7 +334,8 @@ def draw_signal_direction(faces, rect, style, marker):
   cy = rect.y + min(max(v*rect.height, (h+1)*unit), rect.height-(h+1)*unit)
 
   def polygon(points, color):
-    faces.append(([rl.Vector2(cx+x*unit, cy-y*unit) for x, y in points], tint(color)))
+    vertices = rl.ffi.new("Vector2[]", [(cx+x*unit, cy-y*unit) for x, y in points])
+    faces.append((vertices, tint(color)))
 
   polygon([(-w,-h), (w,-h), (w,h), (-w,h)], 0x283744)
   for sx in (-1, 1):
@@ -363,6 +367,7 @@ class RealityScene:
     self.font = font
     self.translate = translate
     self.map_input = self.texture = None
+    self.inset_map = True
     self.next_demand = self.image_time = 0
     self.key = None
     self.faces = []
@@ -484,7 +489,7 @@ class RealityScene:
         rl.draw_texture_pro(self.vehicle_texture, item.source, item.destination, rl.Vector2(0, 0), 0, item.color)
       else:
         vertices, color = item
-        rl.draw_triangle_fan(vertices, len(vertices), color)
+        rl.draw_triangle_fan(rl.ffi.addressof(vertices, 0), len(vertices), color)
     if getattr(state, "device_scene_dim", False):
       rl.draw_rectangle_rec(rect, tint(0x0B1815, alpha=66))
     if not close_view and (model_only or self.objects or self.unplaced):
@@ -526,7 +531,8 @@ class RealityScene:
                      max(13, int(rect.height * .045)), rl.LIGHTGRAY)
     if model_only:
       return
-    self.draw_map(rect, state, now)
+    if self.inset_map:
+      self.draw_map(rect, state, now)
     if close_view and any(z < 0 for z, _ in rear):
       # Actual rear ranges use their own top-down scale below the close chase view.
       w, h = rect.width * .27, rect.height * .105
@@ -571,10 +577,13 @@ class RealityScene:
     camera_z = -8 - setback
     near_z = camera_z + 1.0
 
-    def project(layer, x, z, height):
+    def screen_xy(layer, x, z, height):
       scale = 740 / (z - camera_z)
-      return rl.Vector2(rect.x + rect.width * ((435 + x * scale) / 1000 + v[layer + '_x'] / 100),
-                        rect.y + rect.height * ((118 + (4 - height) * scale) / 450 + v[layer + '_y'] / 100))
+      return (rect.x + rect.width * ((435 + x * scale) / 1000 + v[layer + '_x'] / 100),
+              rect.y + rect.height * ((118 + (4 - height) * scale) / 450 + v[layer + '_y'] / 100))
+
+    def project(layer, x, z, height):
+      return rl.Vector2(*screen_xy(layer, x, z, height))
 
     ego_z = 1.3
     ego_rect = None
@@ -618,10 +627,13 @@ class RealityScene:
         if len(clipped) < 3:
           return
         points = clipped
-      vertices = [project(layer, x, z, y) for x, z, y in points]
-      a, b, c = vertices[:3]
+      # Retain one packed float32 fan for all redraws of this geometry.
+      coords = [screen_xy(layer, x, z, y) for x, z, y in points]
+      vertices = rl.ffi.new("Vector2[]", coords)
+      a, b, c = vertices[0], vertices[1], vertices[2]
       if (b.x - a.x) * (c.y - a.y) > (b.y - a.y) * (c.x - a.x):
-        vertices.reverse()
+        coords.reverse()
+        vertices[0:len(vertices)] = coords
       faces.append((vertices, color))
 
     def ribbon(layer, samples, width, alpha, rgb=None, offset=0.):
@@ -760,7 +772,8 @@ class RealityScene:
         continue
       start = len(faces)
       for outline, shade in UNCLASSIFIED_BOX:
-        faces.append(([rl.Vector2(anchor.x + u * half_width, anchor.y + v * half_width) for u, v in outline], tint(shade)))
+        vertices = rl.ffi.new("Vector2[]", [(anchor.x + u * half_width, anchor.y + v * half_width) for u, v in outline])
+        faces.append((vertices, tint(shade)))
       preserve_front_icon(start, z, x)
 
     # Far-to-near compositing for the classified bodies, occupied cells and ego.
@@ -810,7 +823,8 @@ class RealityScene:
           def strip(center_x, center_y, half_width, color):
             points = [(center_x + dx, center_y + dy) for dx, dy in
                       ((-half_width, -2), (-half_width, 3), (half_width, 3), (half_width, -2))]
-            faces.append(([rl.Vector2(destination.x + a*w/256, destination.y + b*h/200) for a, b in points], tint(color)))
+            vertices = rl.ffi.new("Vector2[]", [(destination.x + a*w/256, destination.y + b*h/200) for a, b in points])
+            faces.append((vertices, tint(color)))
 
           if brake:
             strip(118, anchors.high_stop_y, 13, 0xFF3434)
@@ -847,10 +861,13 @@ class RealityScene:
           draw_signal_direction(faces, rect, v, signal)
     return faces
 
-  def draw_map(self, rect, state, now):
+  def update_map(self, state, now, *, split=False):
     sm = state.sm
     if not fresh(state, "navInstructionCarrot", 2, now) or not sm.valid["navRoute"] or not sm["navRoute"].carrotRouteId:
-      return
+      return False
+    if split and (not fresh(state, "navRoute", 5, now) or len(sm["navRoute"].coordinates) < 2 or
+                  sm.logMonoTime["navInstructionCarrot"] < sm["navRoute"].carrotRouteId):
+      return False
     from openpilot.selfdrive.navigation.preview import WEB_DEMAND_PATH
 
     if now >= self.next_demand:
@@ -858,16 +875,16 @@ class RealityScene:
       try:
         WEB_DEMAND_PATH.touch()
       except OSError:
-        return
+        return False
     if self.map_input is None:
       from openpilot.selfdrive.navigation.map_client import MapInput
 
       self.map_input = MapInput()
     source = self.map_input
     source.receive(now)
-    if source.image is None or source.route_time != sm["navRoute"].carrotRouteId or not 0 <= now - source.image_time < 0.5:
-      return
-    if self.image_time != source.image_time:
+    if source.image is None or source.route_time != sm["navRoute"].carrotRouteId or not 0 <= now - source.image_time < (1.5 if split else 0.5):
+      return False
+    if self.texture is None or self.image_time != source.image_time:
       import numpy as np
       from openpilot.selfdrive.navigation.renderer import ROUTE_INTENSITY
 
@@ -875,13 +892,35 @@ class RealityScene:
         image = rl.gen_image_color(256, 256, rl.BLACK)
         self.texture = rl.load_texture_from_image(image)
         rl.unload_image(image)
+        if not self.texture.id:
+          self.texture = None
+          return False
       pixels = np.empty((256, 256, 4), dtype=np.uint8)
       pixels[:, :, :3] = source.image[:, :, None]
       pixels[:, :, 3] = 255
+      if split:
+        pixels[source.image == 0, :3] = (18, 25, 34)
+        pixels[source.image == 255, :3] = (155, 170, 186)
       rgb = self.style["map_color"]
       pixels[source.image == ROUTE_INTENSITY, :3] = [(rgb >> 16) & 255, (rgb >> 8) & 255, rgb & 255]
       rl.update_texture(self.texture, rl.ffi.cast("void *", rl.ffi.from_buffer(pixels)))
       self.image_time = source.image_time
+    return bool(self.texture.id)
+
+  def draw_split_map(self, rect):
+    rl.draw_rectangle_rec(rect, rl.Color(18, 25, 34, 255))
+    side = min(rect.width, rect.height)
+    x, y = rect.x + (rect.width - side) / 2, rect.y + (rect.height - side) / 2
+    rl.draw_texture_pro(self.texture, rl.Rectangle(0, 0, 256, 256), rl.Rectangle(x, y, side, side), rl.Vector2(0, 0), 0, rl.WHITE)
+    rl.draw_line_ex(rl.Vector2(rect.x, rect.y), rl.Vector2(rect.x, rect.y + rect.height), 2, rl.Color(71, 85, 101, 255))
+    size = max(10, int(rect.height * .028))
+    bottom = int(rect.y + rect.height)
+    rl.draw_rectangle(int(rect.x), bottom - size - 6, int(rect.width), size + 6, rl.Color(18, 25, 34, 210))
+    rl.draw_text("© OpenStreetMap", int(rect.x + 6), bottom - size - 3, size, rl.WHITE)
+
+  def draw_map(self, rect, state, now):
+    if not self.update_map(state, now):
+      return
     v = self.style
     side = min(rect.width * 0.31, rect.height * 0.48) * v["map_size"] / 100
     x = rect.x + rect.width * (0.805 + v["map_x"] / 100) - side / 2

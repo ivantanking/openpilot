@@ -78,25 +78,42 @@ python -m $m evaluate 2011_09_26_drive_0019_sync.zip 2011_09_26_calib.zip 0019.n
 ```
 
 
-### 車機 USB AMD 與雙鏡頭停車量測
+### C3X 與 C4 的 YOLOX 執行位置
 
-FormosaLink 裝置資訊頁顯示的 USB 連線速率來自車機目前枚舉到的橋接器。確認駕駛模型確實使用 eGPU，可以查看新版座艙的「駕駛模型前車來源」，或讀取行車紀錄中的模型執行後端。速率與驅動溫度、板卡顯存、實際推論耗時是不同的讀值。
+動態 3D 的廣角和窄角辨識在車機內執行。正式版使用 YOLOX-Nano 與 ONNX Runtime 的 `CPUExecutionProvider`。接上 Chestnut 或切換駕駛模型時，YOLOX 都使用同一條內建 CPU 路徑。RX 9060 可繼續供選定的外接駕駛模型使用。若 YOLOX 載入失敗，車機會嘗試內建的 EfficientDet CPU 備援。[YOLOX 上游模型](https://github.com/Megvii-BaseDetection/YOLOX/blob/main/demo/ONNXRuntime/README.md)
 
-車機停車熄火後，可用 `python -m tools.carrot_mapping.usb_gpu_objects yolox_nano.onnx road.rgba wide.rgba` 對已錄製的遠距與廣角影格進行獨立 GPU 量測。兩份檔案應由同一時間的兩顆實際鏡頭產生，等比例縮放並補邊成 416×416 RGBA。工具會核對官方 YOLOX-Nano 模型雜湊、橋接器韌體與 gfx1200 執行環境，輸出每顆鏡頭的辨識類別和成對處理耗時。超時、點火或停車資料過期會結束測試。此量測使用駕駛模型既有的獨占鎖，結果不送入車輛控制。實車行駛中同卡執行第二套辨識模型的時限仍須另外驗證。
+C4 以 640×384 輸入和 0.40 信心門檻起步，連續三幀各超過 100 ms 時改用 416×416 和 0.25。C3X 使用 416×416。目前尚無通過車機推理與辨識驗證的 Hexagon DSP 版 YOLOX。
 
-### 動態 3D 物件辨識使用的處理器
+YOLOX 在縮放影像時會直接寫入模型輸入影像的對應區域。停車 C4 以遠角及廣角各四張 1344×760 錄影影格回放。相同影格、兩種輸入尺寸的 16 組前處理影像及 ONNX 原始輸出均逐位元相同。單幀前處理峰值配置（Python／NumPy 追蹤）在 416×416 減少 286 KiB，在 640×384 減少 677 KiB，測量範圍只涵蓋縮圖、補邊和細節裁切。
 
-廣角與遠角的物件辨識使用 YOLOX-Nano。當 Chestnut 保留給外接駕駛模型時，由車機 CPU 辨識。C4 使用 640×384 輸入和 0.40 信心門檻，連續三幀各超過 100 ms 就降到 416×416 和 0.25。C3X 的 CPU 使用 416×416。選擇內建駕駛模型且接上韌體相符的 5 Gbps Chestnut 時，顯示程序可由 RX 9060 執行同一份 Nano 權重，使用 640×384 和 0.40。
+解碼先檢查七種顯示類別能否達到現有分數門檻，只有可能顯示的候選框才需要比較全部 80 類。若其他類別勝出，仍會捨棄該框。這保留了機車、行人、自行車、汽車、公車、卡車和號誌，以及相同分數時的選擇順序。車身細分類取得需要的原始像素後，雙鏡頭配對只保留預覽圖與時間、定位資料。
 
-顯示程序在 CPU 繼續辨識的同時準備顯卡。啟動時會驗證模型與八份 AMD 微碼的 SHA-256，使用既有的 GPU 獨占鎖，並以一張實際鏡頭影像完成預熱。程式以預熱後五次推理耗時計算這張卡的等候上限，保留傳輸餘裕，最長 180 毫秒。每次只送出一張仍有足夠剩餘顯示時間的影格；若回應逾時、程序離開或識別碼不一致，便使用該張原始影格走 CPU 辨識。每筆原生顯示封包的 `detectorBackends` 記載當次各鏡頭實際使用的 `cpu` 或 `chestnut`。外接駕駛模型即使正在等候插卡或嘗試恢復，仍保留顯卡使用權。[上游模型來源與規格](https://github.com/Megvii-BaseDetection/YOLOX/blob/main/demo/ONNXRuntime/README.md)
+C3X 與 C4 會根據最新的 CPU 用量決定是否收下一張畫面。顯示程序可用的核心合計剩餘半顆核心或更少時，暫緩辨識。C3X 等下一筆有餘裕的取樣即恢復。C4 保留慢幀後的冷卻時間。等候期間畫面更新頻率會降低，原有曝光期限仍適用。
 
-可用 `python -m tools.carrot_mapping.compile_scene_yolox` 離線編譯 Nano 的 gfx1200 圖，核對 AMD GPU ELF 和 5040×6 輸出。要量測與駕駛模型共卡時的延遲和掉幀，停車時使用 `python -m tools.carrot_mapping.usb_gpu_objects yolox_nano.onnx road.nv12 wide.nv12 --drive-first`。此測試需要已供電的 RX 9060、支援的 sunnypilot 目錄駕駛模型，以及兩顆鏡頭各自錄製的原始 NV12 影格。
+停車 C4 以遠角和廣角各 20 個曝光，比對同一份 ONNX 輸出的新舊解碼。C4 的 640×384、416×416 和 C3X 的 416×416 設定合計得到 295 個原始框、64 筆確認分類及 15 筆定位觀測，逐項相同。C4 的 640×384 解碼中位數從 5.03 降至 3.33 ms，每幀解碼暫存峰值的中位數從 1,615 降至 35 KiB。416×416 解碼中位數從 2.99 降至 1.84 ms，暫存從 1,137 降至 25 KiB。兩種 416 設定都在同一台 C4 執行。
 
+2026-12-10 在停車 C4 的四張錄影影格上比較 Nano 416。內建 Adreno 630 跑 OpenCV OpenCL FP32 的暖機後中位數約 782 ms，要求 OpenCL FP16 約 754 ms，同輪 ONNX Runtime CPU 約 426 ms。該車機的 ONNX Runtime 未提供 QNN 或 SNPE 執行後端。
 
-### RX 9060 與 sunnypilot 駕駛模型共卡
+另以 64 張 COCO 圖片校正量化模型，再用獨立 195 張圖、1,227 個有標註的道路物件評估。416×416 下，Nano FP32、Tiny FP32 與 Tiny INT8 的召回率分別為 41.73%、50.61% 與 50.12%，精確率為 72.42%、79.01% 與 78.64%。這批測試評估號誌的位置，未評估燈色、速限數字或交通錐。
 
-上面的停車 `--drive-first` 測試通過後，工具會在該模型檔旁保存 `.scene-budget.json`，記下實測的 YOLO 耗時、車機、模型、執行環境和相機尺寸。下次載入相符的外接駕駛模型時，駕駛程序會在同一個 GPU 連線預熱 Nano。每次先送出駕駛結果，再依最近的幀間隔、實測耗時與 6 毫秒預留時間決定是否接受一張影像。超時會停止本次共卡。辨識結果保留原鏡頭與曝光時間，只供畫面使用。場景封包中 `detectorBackends` 的 `chestnut-shared` 表示這次曝光確實取得共卡結果。
+在停車 C4 上用同一批六張錄影影格（每顆鏡頭三張）比較 416×416 的三個候選。沿用 C4 的單執行緒 CPU 設定，每個模型暖機兩張後，Nano FP32 推理中位數 398 ms、Tiny FP32 為 1,363 ms、Tiny INT8 為 982 ms。兩個 Tiny 的六次推理都超過場景顯示的 650 ms 曝光期限，因此正式版繼續使用 Nano。
 
-C4 和座艙仍按分類配對相機與雷達，配對後以相同的中性方塊標示地面目標。號誌沿用獨立的方向或空間標記。N16 預編譯與獨立 lat2v 程序目前仍沿用原有 CPU 顯示辨識路徑。
+### 從行程紀錄核對兩個模型
 
-停車回放可在 rlog 或 qlog 選取 `sceneDetectorFrame`。每次完成辨識都記錄 `lens`（road 或 wide）、`frameId`、相機曝光結束時間及 `backend`。YOLOX 的 `cpu`、`chestnut`、`chestnut-shared` 分別代表 CPU、獨占外接卡與共卡；`efficientdet-cpu` 表示替代偵測器。即使結果為空或畫面因過期未採用，也會留下這次運算紀錄。`imageDetections` 是影像偵測數（含號誌），`signalBoxes` 是其中的號誌框數，`groundObjects` 是該鏡頭回傳的地面目標數。這些數值都在跨鏡頭合併前取得。舊版行程沒有此事件。
+在 rlog 中選取 `sceneDetectorFrame`，用 `lens`、`frameId`、`exposureBootNanos` 對上各鏡頭的實際曝光。`backend=cpu` 表示該幀由車機 YOLOX 完成，`efficientdet-cpu` 表示由備援模型完成。結果為空或顯示時已逾期也會留下紀錄。`imageDetections`、`signalBoxes`、`groundObjects` 是跨鏡頭合併前的影像偵測數、號誌框數和地面目標數。舊版錄檔中的 `chestnut` 與 `chestnut-shared` 表示當時使用過獨占或共用外接卡的路徑。
+
+同一時段的 `modelV2.actionModelSource` 和 `actionModelId` 可用來核對駕駛決策的實際來源與模型。相近時間兩邊都有發布結果，可以確認兩個流程在同一段行程工作。精確的硬體運算重疊與 USB 頻寬用量需要各自的量測。
+
+C3X／C4 在行車時，每約 10 秒從支援的核心介面讀取一次 cDSP 休眠計數，寫入 `cdspSleepResidency` 事件。裡面保留核心計數器的原始刻度和取樣的單調時鐘時間。這些資料描述整個 cDSP 的休眠狀態，無法單獨識別正在執行的模型。
+
+### 停車回放的五類物件與七類標線模型
+
+回放工具依原始曝光編號將單一鏡頭的奇數幀交給 416×416 的 YOLOX-Tiny，偶數幀交給路面分割。分割模型將影像下半部縮放至 512×256，輸出 256×128 的七類遮罩。排程設計讓兩個模型輪流使用同一個 DSP。工具記錄符合排程的影格、實際完成的影格及逾時結果，供比對 10 Hz 物件與 5 Hz 或 10 Hz 標線的目標。[回放步驟與輸入格式](../tools/carrot_mapping/HEXAGON_SCENE_REPLAY.md)
+
+輸出尺寸會影響細標線。將台灣 RLMD 全部 400 張驗證標註縮小再放回原尺寸時，白虛線的像素交並比從 128×64 的 47.8% 提升至 256×128 的 67.9%，停止線從 51.8% 提升至 71.3%。這項測試只量化尺寸造成的細節損失。可用 `python -m tools.carrot_mapping.rlmd_mask_resolution <驗證標註目錄>` 重現。[RLMD 原始資料](https://github.com/stu9113611/RLMD)
+
+車道取樣使用同鏡頭、同曝光、具有有效校正的 modelV2 三維車道線。60% 的吻合率代表受檢位置的像素投票比例。背景、低信心與畫面外的點都可能出現在同一條線上。路緣紅／黃線合併為一類，停止線與斑馬線也合併為一類；這些標籤供顯示研究與回放使用。
+
+C4 實機的 SNPE 1.61.0.3358 在關閉 CPU 備援時，能用參考導航 DLC 輸出 420 個數值。用官方 2.52 轉換工具產生的五類與七類 INT8 DLC，在同一程序載入時都回報 `error_code=310`。這兩份研究模型尚未取得 C4 DSP 的推理速度，行車端繼續使用既有車機偵測器。五類物件的資料準備、量化及評估方式見[訓練說明](../tools/model_training/SCENE_FIVE.zh-TW.md)。[Qualcomm 的 SNPE 遷移說明](https://docs.qualcomm.com/bundle/publicresource/topics/80-63442-10/snpe2_migration_guidelines.html)
+
+在同一批 85 張 BDD100K 驗證影像上，兩版 Qualcomm INT8 DLC 以工作站 CPU 執行，固定分數門檻 0.25 與配對 IoU 0.50。增加獨立訓練場景後，黃燈從命中 0/13 變成 2/13，同時有 12 筆黃燈誤報。台灣標線的另一組 106 張驗證影像中，紅黃路緣 IoU 從 4.4% 升到 34.0%。停車 C4 用 ONNX Runtime 單小核心跑改良標線模型，16 個原始遠角曝光的 INT8 模型呼叫中位數為 411 ms。這段錄影有 48 條達到車道信心門檻的候選車道，沒有一條取得足夠的前景標線像素支持。

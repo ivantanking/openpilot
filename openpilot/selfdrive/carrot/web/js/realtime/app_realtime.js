@@ -824,6 +824,7 @@ window.CarrotVisionStop = stopCarrotVisionRealtime;
 
 window.CarrotVisionStart = async function(options) {
   const automatic = options?.automaticPerception === true;
+  if (automatic && document.body?.dataset?.cockpitPassiveVision === "true") return;
   if (isCarrotVisionActive()) {
     syncCarrotVisionStartOverlay();
     return;
@@ -832,6 +833,8 @@ window.CarrotVisionStart = async function(options) {
     if (typeof showAppToast === "function") showAppToast(window.CARROT_VISION_DISABLED_MESSAGE, { tone: "error" });
     return;
   }
+  // Availability may have resolved after leaving the camera tools.
+  if (automatic && document.body?.dataset?.cockpitPassiveVision === "true") return;
   document.getElementById("carrotStage")?.toggleAttribute("data-auto-perception", automatic);
   if (!automatic) {
     requestCarrotVisionDefaultFullscreen({ quiet: false }).catch(() => {});

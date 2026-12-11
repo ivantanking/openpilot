@@ -6,16 +6,21 @@ import vm from 'node:vm';
 const connection=readFileSync(new URL('../js/realtime/compact_connection.js',import.meta.url),'utf8');
 const bundle=readFileSync(new URL('../js/generated/cockpit.js',import.meta.url),'utf8');
 const html=readFileSync(new URL('../cockpit.html',import.meta.url),'utf8');
-function harness({ready=true}={}){
+function harness({ready=true,wide=false}={}){
   const nodes=new Map(),writes=[],pages=[],hud=[],intervals=[],timers=new Map(),events={},docEvents={};let timerId=0;let mode=3,clock=0,seq=0,rejectPost=false;
   function element(id=''){
     const classes=new Set(),listeners={};
     return {id,hidden:false,dataset:{},textContent:'',disabled:false,href:'/css/cockpit-embedded.css',
       classList:{contains:x=>classes.has(x),toggle(x,force){const next=force??!classes.has(x);if(next)classes.add(x);else classes.delete(x);return next;},add:x=>classes.add(x),remove:x=>classes.delete(x)},
-      addEventListener:(name,fn)=>{listeners[name]=fn;},emit:name=>listeners[name]?.(),append(){},replaceChildren(...children){this.children=children;},setAttribute(name,value){this[name]=value;},focus(){},
+      addEventListener:(name,fn)=>{listeners[name]=fn;},emit:name=>listeners[name]?.(),append(){},replaceChildren(...children){this.children=children;},setAttribute(name,value){this[name]=value;},removeAttribute(name){delete this[name];},focus(){},
       close(){this.open=false;listeners.close?.();},showModal(){this.open=true;},getBoundingClientRect:()=>({width:480,height:320}),getContext:()=>new Proxy({measureText:()=>({width:20})},{get:(t,k)=>t[k]??(()=>{}),set:(t,k,v)=>(t[k]=v,true)})};
   }
   for(const [,id] of html.matchAll(/id="([^"]+)"/g))nodes.set(id,element(id));
+  for(const [,id,content] of html.matchAll(/<select id="(cockpit\w+)">([\s\S]*?)<\/select>/g)){
+    const select=nodes.get(id);
+    select.options=[...content.matchAll(/<option value="([^"]+)"/g)].map(([,value])=>({value}));
+    select.value=select.options[0].value;
+  }
   const buttons=[1,2,3,4].map(mode=>Object.assign(element(),{dataset:{mode:String(mode)}}));
   const panels=['navigation','vision','logs','setting','tools'].map(panel=>Object.assign(element(),{dataset:{panel}}));
   const document={hidden:false,body:element(),documentElement:{...element(),style:{setProperty(){}}},head:element(),
@@ -30,6 +35,7 @@ function harness({ready=true}={}){
   nodes.get('navigation').contentDocument=innerDocument;
   const sockets=[];
   const context={document,location:{origin:'http://fixture',host:'fixture',protocol:'http:'},performance:{now:()=>clock},
+    matchMedia:query=>({matches:wide && query.includes('min-aspect-ratio'),addEventListener(){}}),
     devicePixelRatio:1,console,Date,Proxy,AbortController,localStorage:{getItem:()=>null,setItem(){}},
     addEventListener:(name,fn)=>{events[name]=fn;},setTimeout:(fn,ms)=>{const id=++timerId;timers.set(id,{fn,at:clock+ms});return id;},clearTimeout:id=>timers.delete(id),setInterval:fn=>(intervals.push(fn),1),
     WebSocket:class {readyState=1;listeners={};sent=[];constructor(){sockets.push(this);}addEventListener(n,f){this.listeners[n]=f;}removeEventListener(n){delete this.listeners[n];}send(data){this.sent.push(data);}close(){this.readyState=3;this.onclose?.();}},
@@ -69,6 +75,43 @@ test('cockpit management shortcuts open the shared overview and existing model s
   assert.equal(h.pages.at(-1),'tools');assert.equal(selections,1);
   h.events['core:carrot:managementnavigate']({detail:'deviceVision'});
   assert.equal(h.pages.at(-1),'carrot');assert.deepEqual(h.writes,[]);
+});
+
+test('a partial planner feed retains fresh speed and cruise but cannot turn the default Carrot limit into a road sign',async()=>{
+  const h=harness();
+  h.send('carState',{canValid:true,gearShifter:'drive',vEgo:12,vCruiseCluster:79});
+  h.send('carrotMan',{nRoadLimitSpeed:30});
+  h.tick();await h.flush();h.tick();
+  assert.equal(h.el('speed').textContent,43);
+  assert.equal(h.el('visionSetSpeed').textContent,79);
+  assert.equal(h.el('visionLimit').textContent,'—');
+  h.advance(505);h.tick();
+  assert.equal(h.el('speed').textContent,'—');
+  assert.equal(h.el('visionSetSpeed').textContent,'—');
+  h.send('carState',{canValid:false,gearShifter:'drive',vEgo:22,vCruiseCluster:92});
+  h.tick();assert.equal(h.el('speed').textContent,'—');
+});
+
+test('onroad defaults to client perception; only an explicit mirror request acquires the device frame',()=>{
+  for(const status of [403,404]){
+    const h=harness(),batches=[];
+    h.frame.CarrotVisionRaw={applyCompactFrames:frames=>batches.push(frames)};
+    h.el('features').emit('load');
+    const start=()=>{h.send('deviceState',{started:true});h.send('carState',{gearShifter:'drive',vEgo:9});h.tick();};
+    start();assert.equal(h.pages.at(-1),'carrot');
+    assert.ok(!h.pages.includes('deviceVision'));assert.ok(h.frame.CarrotCockpitSharedServices.includes('radarState'));
+    h.send('modelV2',{frameId:31});assert.equal(batches.at(-1)[0].decoded.frameId,31);
+    assert.equal(h.frame.document.body.dataset.cockpitPassiveVision,'true');
+    h.el('deviceMirror').onclick();assert.equal(h.pages.at(-1),'deviceVision');
+    assert.equal(h.frame.CarrotCockpitSharedServices,null);
+    h.park();h.tick();assert.equal(h.pages.at(-1),'carrot');
+    start();assert.equal(h.pages.at(-1),'carrot');
+    h.el('deviceMirror').onclick();
+    h.events['core:carrot:devicescreenunavailable']({detail:status});assert.equal(h.pages.at(-1),'carrot');
+    h.frame.CarrotVisionReplay={status:()=>({active:true})};
+    const count=batches.length;h.send('modelV2',{frameId:32});assert.equal(batches.length,count);
+    h.context.CarrotCockpit.pause();assert.equal(h.pages.at(-1),'setting');assert.deepEqual(h.writes,[]);
+  }
 });
 
 test('opening navigation starts address entry only for a known empty trip',()=>{
@@ -264,7 +307,7 @@ test('the log destination highlights its visible entry as the screen changes siz
   assert.equal(apps['aria-current'],'page');assert.equal(logs['aria-current'],'false');
 });
 
-test('the driving split follows confirmed guidance and ignores an old thumbnail',()=>{
+test('a narrow navigation pane stays full screen while guidance and thumbnails change',()=>{
   const h=harness(),nav=h.el('navigation');let snapshot={known:true,active:false};
   h.register('map',{naturalWidth:512,hidden:false});
   nav.contentWindow.CarrotNavigationView={snapshot:()=>snapshot,refresh(){},refreshIfDue(){}};
@@ -273,8 +316,19 @@ test('the driving split follows confirmed guidance and ignores an old thumbnail'
   snapshot={known:true,active:false,mapReady:true};assert.equal(value(),'true');
   snapshot.known=false;assert.equal(value(),'false');
   h.panel('navigation').onclick();assert.equal(h.el('features').hidden,true);
-  snapshot={known:true,active:true};value();assert.equal(h.el('features').hidden,false);
-  assert.equal(h.pages.at(-1),'carrot');assert.ok(!h.pages.includes('deviceVision'));
+  snapshot={known:true,active:true};value();assert.equal(h.el('features').hidden,true);
+  assert.equal(h.pages.at(-1),'setting');assert.ok(!h.pages.includes('deviceVision'));
+});
+
+test('panorama keeps the single map visible beside road telemetry without requiring a route',()=>{
+  const h=harness({wide:true}), nav=h.el('navigation'), core=h.el('features');
+  const active=[];nav.contentWindow.CarrotNavigationView={snapshot:()=>({known:true,active:false}),refresh(){},setCockpitVisible:visible=>active.push(visible)};
+  h.panel('vision').onclick();h.tick();assert.equal(nav.hidden,false);assert.equal(core.hidden,false);
+  assert.equal(h.context.document.body.dataset.panorama,'true');
+  h.panel('navigation').onclick();assert.equal(core.hidden,false);assert.equal(active.at(-1),true);
+  h.panel('setting').onclick();assert.equal(nav.hidden,true);assert.equal(active.at(-1),false);
+  h.panel('vision').onclick();h.context.CarrotCockpit.pause();assert.equal(active.at(-1),false);
+  h.context.CarrotCockpit.resume();assert.equal(active.at(-1),true);assert.deepEqual(h.writes,[]);
 });
 
 test('an early sound shortcut opens its section after the embedded page is ready',async()=>{
@@ -302,4 +356,23 @@ test('All settings opens the original Carrot groups and clears a previous search
   assert.deepEqual(calls,['carrot','clear','groups']);
   assert.equal(h.frame.history.state.screen,'groups');
   assert.equal(h.writes.length,0);
+});
+
+test('single navigation hides the scene and retains the chosen map theme',()=>{
+  const h=harness();
+  h.el('cockpitLayout').value='single';h.el('cockpitLayout').onchange();
+  h.panel('navigation').onclick();
+  assert.equal(h.el('features').hidden,true);
+  assert.equal(h.el('navigation').hidden,false);
+  h.el('cockpitMap').value='night';h.el('cockpitMap').onchange();
+  assert.equal(h.el('navigation').contentDocument.documentElement.classList.contains('cockpit-night'),true);
+});
+
+test('automatic cockpit camera uses fresh speed and hysteresis',()=>{
+  const h=harness(),urls=[];
+  h.context.fetch=async url=>{if(url.includes('/camera/'))urls.push(url);return new Promise(()=>{});};
+  h.el('cockpitSource').value='speed';h.el('cockpitSource').onchange();
+  const speed=kph=>{h.send('carState',{canValid:true,vEgo:kph/3.6});h.tick();};
+  speed(52);speed(45);speed(38);
+  assert.deepEqual(urls,['/api/cockpit/camera/wide','/api/cockpit/camera/road','/api/cockpit/camera/wide']);
 });

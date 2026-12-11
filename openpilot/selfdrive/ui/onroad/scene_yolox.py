@@ -16,6 +16,7 @@ GPU_THRESHOLD = .35
 QUALITY_MODEL = MODEL.with_name("yolox_s.onnx")
 QUALITY_SHA256 = "c5c2d13e59ae883e6af3b45daea64af4833a4951c92d116ec270d9ddbe998063"
 NAMES = {0: "person", 1: "bicycle", 2: "car", 3: "motorcycle", 5: "bus", 7: "truck", 9: "traffic light"}
+DISPLAY_CLASS_COLUMNS = tuple(5 + label for label in NAMES)
 VEHICLES = frozenset((2, 5, 7))
 
 
@@ -23,6 +24,17 @@ def decode(output, grids, strides, threshold=.5, *, include_signals=False):
   predictions = output[0]
   if predictions.shape != (len(grids), 85):
     raise ValueError("unexpected YOLOX output")
+  # A displayed winner also wins among the display classes. Rule out rows
+  # by that score before doing an 80-class argmax, which copies strided data.
+  display_scores = predictions[:, DISPLAY_CLASS_COLUMNS[0]].copy()
+  for column in DISPLAY_CLASS_COLUMNS[1:]:
+    np.maximum(display_scores, predictions[:, column], out=display_scores)
+  display_scores *= predictions[:, 4]
+  rows = np.flatnonzero((display_scores >= threshold) & (display_scores <= 1))
+  if not len(rows):
+    return []
+  if len(rows) < len(predictions):
+    predictions, grids, strides = predictions[rows], grids[rows], strides[rows]
   labels = predictions[:, 5:].argmax(axis=1)
   scores = predictions[:, 4] * predictions[np.arange(len(labels)), 5 + labels]
   result = decode_candidates(predictions[:, :4], scores, labels, grids, strides, threshold)
@@ -30,7 +42,10 @@ def decode(output, grids, strides, threshold=.5, *, include_signals=False):
 
 
 def decode_candidates(boxes, scores, labels, grids, strides, threshold):
-  indices = np.flatnonzero((scores >= threshold) & (scores <= 1) & np.isin(labels, list(NAMES)))
+  indices = np.flatnonzero((scores >= threshold) & (scores <= 1))
+  if not len(indices):
+    return []
+  indices = indices[np.isin(labels[indices], list(NAMES))]
   indices = indices[np.argsort(-scores[indices], kind="stable")]
   centers = (boxes[indices, :2] + grids[indices]) * strides[indices]
   sizes = np.exp(np.clip(boxes[indices, 2:4], -12, 8)) * strides[indices]
@@ -71,15 +86,32 @@ def output_grid(input_size=INPUT):
   return np.concatenate(grids), np.concatenate(strides)
 
 
-def padded_input(bgr, input_size=INPUT):
-  # Match YOLOX ValTransform: top-left BGR, uint8 interpolation, gray 114 padding.
+def _resize_into(bgr, dst):
   import cv2
+  h, w, channels = dst.shape
+  # OpenCV can write into a subrectangle with a larger row pitch, but
+  # requires packed pixels. Preserve NumPy's cast/assignment for other views.
+  packed = dst.strides[1:] == (channels * dst.itemsize, dst.itemsize) and dst.strides[0] >= w * dst.strides[1]
+  result = cv2.resize(bgr, (w, h), dst=dst if packed else None, interpolation=cv2.INTER_LINEAR)
+  if result is not dst:
+    dst[:] = result
+
+
+def padded_input(bgr, input_size=INPUT, *, out=None):
+  # Match YOLOX ValTransform: top-left BGR, uint8 interpolation, gray 114 padding.
   height, width = bgr.shape[:2]
   dst_w, dst_h = (input_size, input_size) if isinstance(input_size, int) else input_size
   scale = min(dst_w / width, dst_h / height)
   w, h = max(1, int(width * scale)), max(1, int(height * scale))
-  image = np.full((dst_h, dst_w, 3), 114, np.uint8)
-  image[:h, :w] = cv2.resize(bgr, (w, h), interpolation=cv2.INTER_LINEAR)
+  if out is None:
+    image = np.empty((dst_h, dst_w, 3), np.uint8)
+  else:
+    if out.shape != (dst_h, dst_w, 3) or out.dtype != np.uint8:
+      raise ValueError("unexpected YOLOX input buffer")
+    image = out
+  _resize_into(bgr, image[:h, :w])
+  image[h:] = 114
+  image[:h, w:] = 114
   return image, (w, h)
 
 
@@ -103,7 +135,6 @@ def box_overlap(a, b):
 
 def add_detail_strip(image, viewport, bgr, *, overhead=False):
   """Use the Nano input's lower letterbox for a larger view around the road horizon."""
-  import cv2
   width, height = viewport
   side = image.shape[0]
   top = height + (8 if overhead else 12)  # leave padding between independent views
@@ -118,7 +149,7 @@ def add_detail_strip(image, viewport, bgr, *, overhead=False):
   if not 0 < crop_h <= src_h:
     return None
   crop = bgr[upper:upper + crop_h, left:left + crop_w]
-  image[top:] = cv2.resize(crop, (side, strip_height), interpolation=cv2.INTER_LINEAR)
+  _resize_into(crop, image[top:])
   return top, left * width / src_w, upper * height / src_h, crop_w / src_w, crop_h * height / (src_h * strip_height)
 
 
@@ -176,6 +207,11 @@ class YoloDetector:
     options = ort.SessionOptions()
     options.intra_op_num_threads = 1 if adapt_to_budget else 3
     options.inter_op_num_threads = 1
+    if adapt_to_budget:
+      # The C4 can step down from 640x384 to 416x416. Release CPU workspaces
+      # between runs instead of keeping allocations for both input shapes.
+      options.enable_cpu_mem_arena = False
+      options.enable_mem_pattern = False
     for group in ("intra", "inter"):
       options.add_session_config_entry(f"session.{group}_op.allow_spinning", "0")
     self.session = ort.InferenceSession(verified_model(side), options, providers=["CPUExecutionProvider"])
@@ -228,6 +264,22 @@ class YoloDetector:
         continue
       matches = [i for i, (old, _) in enumerate(anchors)
                  if old['kind'] == box['kind'] and box_overlap(old['box'], box['box'])[0] >= .5]
+      if not strong and not matches and box['kind'] == 'traffic light' and box['score'] >= .30 and stamp - last <= 350_000_000:
+        # An approaching overhead housing moves up by much of its height
+        # between samples. Require a fresh, aligned anchor and current red pixels.
+        x1, y1, x2, y2 = box['box']
+        for i, (old, _) in enumerate(anchors):
+          if old['kind'] != 'traffic light':
+            continue
+          a, b, c, d = old['box']
+          if (abs(x1+x2-a-c) < .35*(c-a) and .8*(c-a) < x2-x1 < 1.4*(c-a)
+              and .8*(d-b) < y2-y1 < 1.4*(d-b) and box_overlap(old['box'], box['box'])[0] >= .15):
+            matches.append(i)
+        if len(matches) == 1:
+          from openpilot.selfdrive.ui.onroad.scene_signals import lamp_sample
+          current = source_boxes([box], viewport)
+          if not current or lamp_sample(frame.image, current[0][1])[0] != 'red':
+            matches.clear()
       if strong or len(matches) == 1:
         confirmed.append((box, stamp if strong else anchors[matches[0]][1]))
         visible.append(box)

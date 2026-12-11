@@ -24,6 +24,7 @@ from openpilot.common.swaglog import cloudlog
 from openpilot.system.hardware import HARDWARE, PC
 from openpilot.system.ui.lib.multilang import multilang
 from openpilot.common.realtime import Ratekeeper
+from openpilot.system.ui.lib.display_layout import BIG_UI_OVERRIDE as BIG_UI, uses_big_layout
 import datetime
 
 C4_DISPLAY = not PC and HARDWARE.get_device_type() == "mici"
@@ -44,7 +45,6 @@ BTN_TOUCH = 0x14a
 ABS_MT_SLOT = 0x2f
 ABS_MT_TRACKING_ID = 0x39
 
-BIG_UI = os.getenv("BIG", "0") == "1"
 ENABLE_VSYNC = os.getenv("ENABLE_VSYNC", "0") == "1"
 SHOW_FPS = os.getenv("SHOW_FPS") == "1"
 SHOW_TOUCHES = os.getenv("SHOW_TOUCHES") == "1"
@@ -314,6 +314,7 @@ class GuiApplication:
     self._set_log_callback()
 
     self._fonts: dict[FontWeight, rl.Font] = {}
+    self._deferred_unifont = False
     self._width = width if width is not None else GuiApplication._default_width()
     self._height = height if height is not None else GuiApplication._default_height()
 
@@ -522,7 +523,7 @@ class GuiApplication:
     self._window_close_requested = True
 
   def init_window(self, title: str, fps: int = _DEFAULT_FPS, font_weights: Iterable[FontWeight] | None = None,
-                  *, gpu_only_fonts: bool = False):
+                  *, gpu_only_fonts: bool = False, scale_text: bool = True):
     with self._startup_profile_context():
       self._closing = False
       def _close(sig, frame):
@@ -587,7 +588,8 @@ class GuiApplication:
         # The manual screen recorder samples ~6.7 frames/s at the original 20 Hz.
         self._record_every_n = max(1, round(fps * 3 / 20))
       self._load_fonts(font_weights, gpu_only_fonts=gpu_only_fonts)
-      self._patch_text_functions()
+      if scale_text:
+        self._patch_text_functions()
       self._patch_scissor_mode()
       if BURN_IN_MODE and self._burn_in_shader is None:
         self._burn_in_shader = rl.load_shader_from_memory(BURN_IN_VERTEX_SHADER, BURN_IN_FRAGMENT_SHADER)
@@ -867,13 +869,18 @@ class GuiApplication:
       rl.unload_texture(texture)
     self._textures = {}
 
-    from openpilot.system.ui.lib import native_text, text_measure
-    native_text.clear()
-    text_measure._cache.clear()
+    # A bootstrap window can finish before any of the full UI's text caches exist.
+    if (emoji := sys.modules.get("openpilot.system.ui.lib.emoji")) is not None:
+      emoji.clear_emoji_cache()
+    if (native_text := sys.modules.get("openpilot.system.ui.lib.native_text")) is not None:
+      native_text.clear()
+    if (text_measure := sys.modules.get("openpilot.system.ui.lib.text_measure")) is not None:
+      text_measure._cache.clear()
 
     for font in self._fonts.values():
       rl.unload_font(font)
     self._fonts = {}
+    self._deferred_unifont = False
 
     if self._render_texture is not None:
       rl.unload_render_texture(self._render_texture)
@@ -1017,10 +1024,13 @@ class GuiApplication:
       pass
 
   def font(self, font_weight: FontWeight = FontWeight.NORMAL) -> rl.Font:
+    if font_weight == FontWeight.UNIFONT and self._deferred_unifont:
+      self._fonts[font_weight] = self._load_font(font_weight, gpu_only=True)
+      self._deferred_unifont = False
     return self._fonts[font_weight]
 
   def has_font(self, font_weight: FontWeight) -> bool:
-    return font_weight in self._fonts
+    return font_weight in self._fonts or (font_weight == FontWeight.UNIFONT and self._deferred_unifont)
 
   @property
   def width(self):
@@ -1034,20 +1044,26 @@ class GuiApplication:
     # Bootstrap UIs run before SCons has generated the large multilingual font
     # atlases. Let them load only the small set they actually render.
     weights = tuple(FontWeight) if font_weights is None else tuple(dict.fromkeys((FontWeight.NORMAL, *font_weights)))
+    # The device UI uses this atlas exclusively for the offroad language picker.
+    self._deferred_unifont = gpu_only_fonts and FontWeight.UNIFONT in weights
     for fw in weights:
-      fnt_path = FONT_DIR / fw
-      font_path = self._resolve_font_path(fnt_path)
-      if font_path != fnt_path:
-        cloudlog.warning(f"Font atlas missing, loading source font instead: {font_path}")
+      if fw != FontWeight.UNIFONT or not self._deferred_unifont:
+        self._fonts[fw] = self._load_font(fw, gpu_only=gpu_only_fonts)
 
-      font = self._load_font_path(font_path, fw)
-      if gpu_only_fonts and self._font_texture_valid(font):
+  def _load_font(self, weight: FontWeight, *, gpu_only: bool) -> rl.Font:
+    fnt_path = FONT_DIR / weight
+    font_path = self._resolve_font_path(fnt_path)
+    if font_path != fnt_path:
+      cloudlog.warning(f"Font atlas missing, loading source font instead: {font_path}")
+
+    font = self._load_font_path(font_path, weight)
+    if self._font_texture_valid(font):
+      if gpu_only:
         _release_glyph_pixels(font)
-      if fw != FontWeight.UNIFONT and self._font_texture_valid(font):
+      if weight != FontWeight.UNIFONT:
         rl.gen_texture_mipmaps(font.texture)
         rl.set_texture_filter(font.texture, rl.TextureFilter.TEXTURE_FILTER_TRILINEAR)
-
-      self._fonts[fw] = font
+    return font
 
   def _resolve_font_path(self, fnt_path: Path) -> Path:
     if fnt_path.exists():
@@ -1267,7 +1283,7 @@ class GuiApplication:
 
   @staticmethod
   def big_ui() -> bool:
-    return HARDWARE.get_device_type() in ('tici', 'tizi') or BIG_UI
+    return uses_big_layout()
 
 
 gui_app = GuiApplication()
