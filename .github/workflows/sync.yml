@@ -26,6 +26,7 @@ jobs:
           git remote add upstream "https://github.com/TonyBinheWu/sunnypilot.git"
           git fetch upstream carrot-wip
           git merge upstream/carrot-wip -X theirs --no-edit
+          git checkout HEAD -- .github/workflows
           python3 custom/patch_carrot.py
           TW_TIME=$(TZ='Asia/Taipei' date '+%Y-%m-%d %H:%M:%S')
           UP_REV=$(git rev-parse --short upstream/carrot-wip)
