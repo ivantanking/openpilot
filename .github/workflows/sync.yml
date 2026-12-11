@@ -23,10 +23,11 @@ jobs:
           git config user.name "github-actions[bot]"
           git config user.email "bot@example.com"
           git remote remove upstream 2>/dev/null || true
-          git remote add upstream "https://github.com/TonyBinheWu/sunnypilot.git"
+          git remote add upstream "https://github.com"
           git fetch upstream carrot-wip
           git merge upstream/carrot-wip -X theirs --no-edit
-          git checkout HEAD -- .github/workflows
+          git rm -rf .github/workflows
+          git checkout HEAD^1 -- .github/workflows
           python3 custom/patch_carrot.py
           TW_TIME=$(TZ='Asia/Taipei' date '+%Y-%m-%d %H:%M:%S')
           UP_REV=$(git rev-parse --short upstream/carrot-wip)
