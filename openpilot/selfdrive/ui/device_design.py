@@ -6,12 +6,12 @@ from openpilot.system.ui.lib.text_measure import measure_text_cached
 from openpilot.system.ui.lib.multilang import tr
 from openpilot.system.ui.widgets import Widget
 
-BASE = rl.Color(22, 30, 27, 255)
-BAR = rl.Color(28, 38, 34, 255)
-TILE = rl.Color(39, 52, 45, 255)
-SELECTED = rl.Color(48, 74, 59, 255)
-INK = rl.Color(237, 244, 240, 255)
-MINT = rl.Color(176, 235, 197, 255)
+BASE = rl.Color(8, 20, 33, 255)
+BAR = rl.Color(13, 31, 48, 255)
+TILE = rl.Color(20, 40, 59, 255)
+SELECTED = rl.Color(34, 72, 91, 255)
+INK = rl.Color(241, 248, 255, 255)
+MINT = rl.Color(98, 228, 220, 255)
 VIEW_NAMES = ("3D scene", "Camera", "3D model")
 SECTION_ICONS = {
   "device": "settings/device_icon.png", "display": "settings.png", "network": "settings/network/wifi_strength_full.png",
@@ -27,6 +27,13 @@ def caption(rect, text, size, color=INK, *, centered=False):
     width = measure_text_cached(font, text, size).x
   x = rect.x + ((rect.width - width) / 2 if centered else 4)
   rl.draw_text_ex(font, text, rl.Vector2(x, rect.y + (rect.height - size) / 2), size, 0, color)
+
+
+def camera_instrument_panel(x, y, width, height):
+  # A bounded background under the existing glyphs, preserving camera coverage.
+  box = rl.Rectangle(x, y, width, height)
+  rl.draw_rectangle_rounded(box, .26, 6, (8, 20, 33, 205))
+  rl.draw_rectangle_rounded(rl.Rectangle(x+width*.02, y+height*.20, max(2, width*.009), height*.6), .8, 4, MINT)
 
 
 def tile(rect, text, size, selected=False):
@@ -128,6 +135,20 @@ class DisplaySettings(TouchMenu):
         self.targets[key, i] = box
 
 
+def compact_stack(rect):
+  """Right column in the 476 px road pane or the 238 px split pane.
+
+  Keep 100 px free at the right of the full pane for Vision and DM.
+  Stay beyond the rear radar strip, which ends at 57% of the road pane.
+  """
+  right = rect.x + rect.width - (100 if rect.width >= 400 else 6)
+  width = min(100., right - rect.x - rect.width*.58)
+  x, bottom = right-width, rect.y+rect.height
+  cue_width = min(132., rect.width*.52)
+  return (rl.Rectangle(right-cue_width, bottom-160, cue_width, 60), rl.Rectangle(x, bottom-96, width, 37),
+          rl.Rectangle(x, bottom-54, width, 42))
+
+
 class DrivingViewSelector:
   def __init__(self, compact):
     self.compact = compact
@@ -142,12 +163,15 @@ class DrivingViewSelector:
       self.cancelled = True
       return
     self.active_view = view
-    w, h, margin = (112, 42, 12) if self.compact else (min(620, rect.width*.42), 76, 30)
-    area = rl.Rectangle(rect.x+rect.width-w-margin, rect.y+rect.height-h-margin, w, h)
+    if self.compact:
+      area = compact_stack(rect)[2]
+    else:
+      w = min(620, rect.width*.42)
+      area = rl.Rectangle(rect.x+rect.width-w-30, rect.y+rect.height-106, w, 76)
     self.boxes = grid_cells(area, 1 if self.compact else 3, 1 if self.compact else 3)
     for i, box in enumerate(self.boxes):
       mode = view if self.compact else i
-      tile(box, tr(VIEW_NAMES[mode]) + (" ›" if self.compact else ""), 17 if self.compact else 35, mode == view)
+      tile(box, tr(VIEW_NAMES[mode]), 17 if self.compact else 35, mode == view)
 
   def begin(self, pos):
     self.cancelled = False
