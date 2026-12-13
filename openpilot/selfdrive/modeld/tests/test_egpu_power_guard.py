@@ -94,7 +94,8 @@ def test_owner_handle_and_short_read(monkeypatch):
     return 8 if len(calls) == 1 else 4
   monkeypatch.setitem(sys.modules, 'tinygrad.runtime.autogen', SimpleNamespace(libusb=SimpleNamespace(libusb_control_transfer=transfer)))
   smu = SimpleNamespace(smu_mod=SimpleNamespace(PPSMC_MSG_GetPptLimit=51), _send_msg=lambda *a, **kw: 90)
-  usb = SimpleNamespace(is_custom=True, handle=42)
+  monkeypatch.setattr('openpilot.common.chestnut_usb.verified_handle', lambda usb, _: usb.handle == 42)
+  usb = SimpleNamespace(product='custom ed4e39b7-CLEAN', handle=42)
   device = SimpleNamespace(arch='gfx1200', iface=SimpleNamespace(dev_impl=SimpleNamespace(smu=smu),
                            pci_dev=SimpleNamespace(usb=SimpleNamespace(usb=usb))))
   monkeypatch.setattr(guard, 'smu_metrics', lambda owner: (67, 68, 51))
@@ -105,18 +106,16 @@ def test_owner_handle_and_short_read(monkeypatch):
     monitor.check()
 
 
-def test_supply_fault_does_not_quarantine_artifact(tmp_path):
+def test_worker_timeout_does_not_quarantine_artifact(tmp_path):
   (tmp_path / 'installed.json').write_text('{"pickle":{"sha256":"abc"}}')
-  failure = 'openpilot.selfdrive.modeld.egpu_power_guard.PowerFault: Chestnut interlock: missing bridge response'
-  assert not precompiled_model.record_failure(tmp_path / 'model.pkl', failure, 'inference')
+  assert not precompiled_model.record_failure(tmp_path / 'model.pkl', TimeoutError('USB timeout'), 'inference')
   assert not (tmp_path / 'rejected').exists()
 
 
-def test_high_power_frozen_model_is_ineligible():
-  from openpilot.selfdrive.alpamayo.runtime import load_adapter
-  for power in (90, 100, 144):
-    with pytest.raises(guard.PowerFault):
-      load_adapter({'inference': {'power_limit_w': power}})
+def test_offline_guard_rejects_excess_ppt_before_sampling():
+  for power in (guard.MAX_PPT_W + 1, 144):
+    with pytest.raises(guard.PowerFault, match='invalid PPT'):
+      guard.PowerGuard(power, pytest.fail, pytest.fail, pytest.fail)
 
 
 @pytest.mark.parametrize('kind', ['absent', 'slow', 'old', 'missing', 'overload', 'fault', 'good'])

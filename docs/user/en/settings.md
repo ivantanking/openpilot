@@ -6,7 +6,9 @@ Open **Downloaded models** in the device model selector or the web model manager
 
 ## C3X and C4 driving controls
 
-On C3X and C4, this version runs the internal driving model. It keeps your saved external model preferences. Connecting a USB GPU or restarting the device does not activate external driving inference.
+C3X stays on the internal model. C4 defaults to internal until you confirm the rating on the **Chestnut 12V socket** tile in the eGPU menu. While parked with ignition off, read the label on the actual outlet. With the original direct 12 V cable, enter 120, 150 or 180 W and confirm. Enter 0 to turn off the profile. Do not guess the rating. Clear it before moving the device to another vehicle or using a converter.
+
+The respective GPU limits are 74, 95 and 100 W. The USB path shows the host, any hubs, then the negotiated bridge speed. The bridge measures board input only. Stop and inspect the supply after a protection trip. Reboot only when parked after resolving the cause. Keep the internal primary for local-only operation.
 
 **Panda/SPAS indicator output** (`CanfdBlinkerKick`) has two values, 0 for off and 1 for on. The default is off. Changes take effect at the next drive start. This setting requires supported camera SCC CAN-FD wiring and verified SPAS and stalk signals. The driver's stalk takes priority.
 
@@ -527,6 +529,9 @@ Open **Tools ? Nav Map / ?? ??** in Carrot Web to view the map, search/select a 
 The map is generated onroad with usable position and guidance. USB screen mode `ClusterHudScreenMode=7` displays the same image beside the driving view, on the right. N16 Nav uses navigation inputs on both eGPU and Jetson. Flip Flop, Light speed and Light speed 2 do not support NOO; the internal CD210 and driver-monitoring model are independent. Mapbox search, directions and tiles require network access and a suitable account/key. Search requests use Permanent Geocoding so selected destinations can be saved. See [design and validation limits](../../nav_model_integration_20261012.md).
 # Lead brake lamp observation (trial)
 
+> The restored 86e498fa3 eGPU settings do not include the Chestnut 12 V rating dialog. The firmware check accepts only custom ed4e39b7-CLEAN.
+
+
 **Lead Brake Lamp Observation** (`LeadBrakeLights`) in Traffic Light settings
 defaults OFF. ON displays/logs a central brake-lamp candidate on the immediate
 radar/vision-matched lead in signal assistance modes 1/2. The USB/HUD road-camera
@@ -612,7 +617,7 @@ Open Device → FormosaLink (C3X) or Settings → FormosaLink (C4) for independe
 
 ## Low-speed radar and lat2v
 
-> **External model reference.** The lat2v startup and handoff instructions below apply only to builds that enable external driving inference. This C3X/C4 release uses the internal model throughout the drive.
+> With the external preference selected on C4, the 100 W lat2v package requires the confirmed 180 W profile. Park to prepare ETCW first. A verified ETCW cache can substitute at drive startup when lat2v is unavailable. Verify the actual source before relying on any displayed installation state.
 
 While lat2v loads on C4, extra camera classifications in the 3D view pause to free system RAM. If RAM or recording disk space reaches its reserve, lat2v waits before retrying. The cockpit shows which resource triggered the stop when the device recorded that information.
 

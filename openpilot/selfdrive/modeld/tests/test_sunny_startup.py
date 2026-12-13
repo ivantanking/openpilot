@@ -125,7 +125,13 @@ def test_successful_first_output_keeps_runtime_timeout(pair):
   assert frame(1) == 'valid'
   peer.recv()
   # A stalled worker can write the IPC header without delivering the prediction.
-  if os.name != 'nt':  # Windows Pipe uses message mode.
+  if os.name == 'nt':
+    sock = socket.socket(fileno=peer.fileno())
+    try:
+      sock.sendall(struct.pack('!i', 1024))
+    finally:
+      sock.detach()
+  else:
     os.write(peer.fileno(), struct.pack('!i', 1024))
   with pytest.raises(TimeoutError):
     frame(2)

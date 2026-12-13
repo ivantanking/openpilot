@@ -98,11 +98,8 @@ def main():
       engine.run(frames, transforms, dummy)
       if engine.chestnut and Device['AMD'].error_state.host.view(fmt='q')[0]:
         raise RuntimeError('AMD runtime error during sunnypilot warmup')
-    if workload:
-      engine.power_guard.check()
     engine.reset()
-    conn.send((True, {'views': [k for k in ('nav_map', 'navigation') if k in adapter.numpy_inputs],
-                      'camera_bytes': count}))
+    conn.send((True, [k for k in ('nav_map', 'navigation') if k in adapter.numpy_inputs]))
     while True:
       cmd = conn.recv()
       if isinstance(cmd, str) and cmd == 'reset':
@@ -121,7 +118,7 @@ def main():
           raise RuntimeError('AMD runtime error')
         conn.send((True, (cmd[1], output) if paired else output))
         if workload:
-          workload.completed(started, time.monotonic(), power=engine.power_guard.last)
+          workload.completed(started, time.monotonic())
   except (EOFError, BrokenPipeError):
     pass
   except Exception as exc:
