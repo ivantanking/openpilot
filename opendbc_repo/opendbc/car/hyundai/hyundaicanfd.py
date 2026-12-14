@@ -246,9 +246,15 @@ def create_steering_messages(packer, CP, CAN, enabled, lat_active, apply_steer, 
 
   ret = []
   if angle_control:
+    # With stock SCC the ADAS ECU owns the cluster bus. Only update the icon
+    # already carried in LKAS_ALT, never transmit a second set of cluster frames.
+    ev9_stock_adas = (getattr(CP, "carFingerprint", None) == CAR.KIA_EV9
+                      and CP.flags & HyundaiFlags.CANFD_HDA2 and CP.flags & HyundaiFlags.CANFD_HDA2_ALT_STEERING
+                      and not CP.openpilotLongitudinalControl and not CP.flags & HyundaiFlags.CAMERA_SCC)
+    icon_active = lat_active if ev9_camera_cluster(CP) or ev9_stock_adas else enabled
     values = {
       "LKA_MODE": 0,
-      "LKA_ICON": 2 if enabled else 1,
+      "LKA_ICON": 2 if icon_active else 1,
       "TORQUE_REQUEST": 0,  # apply_steer,
       "VALUE63": 0, # LKA_ASSIST
       "STEER_REQ": 0,  # 1 if lat_active else 0,
@@ -422,6 +428,100 @@ def _white_observed_lanes(values, stock, CS, hud, now):
       values[key] = stock[key]
     elif stock[key] == 0 and values[key] in (0, 2):
       values[key] = 2 if probs and 0.5 <= probs[index] <= 1 else 0
+
+
+def ev9_camera_cluster(CP):
+  return getattr(CP, "carFingerprint", None) == CAR.KIA_EV9 and not (CP.flags & HyundaiFlags.CANFD_HDA2)
+
+
+def ev9_hud_stock(CS, now):
+  if not now or CS.adrv_0x161 is None or not CS.out.canValid or CS.out.canTimeout:
+    return {}
+  return _fresh_cluster_rx(getattr(CS, "cp_cam", None), "ADRV_0x161", 0x161, now)
+
+
+def _ev9_animation(CS, CC, now, stock):
+  # Only mirror an actual maneuver phase. A turn desire alone is not a lane change.
+  out, md = CS.out, CS.modelV2
+  if (not stock or not _centering_display_active(out, CC.latActive) or not math.isfinite(out.vEgo) or out.vEgo <= 0
+      or md is None or md.meta.laneChangeState == LaneChangeState.off
+      or CC.hudControl.driverMonitoringAlert or str(CC.hudControl.visualAlert) != "none"
+      or stock["BACKGROUND"] in (4, 6) or stock["FCA_ICON"] or stock["FCA_ALT_ICON"] or stock["FCA_IMAGE"]
+      or stock["BCA_LEFT"] or stock["BCA_RIGHT"] or any(stock[f"ALERTS_{i}"] for i in range(1, 6))):
+    return 0
+  animation = _fresh_cluster_rx(CS.cp_cam, "ADRV_0x1ea", 0x1ea, now)
+  if animation and (animation["HDA_MODE2"] not in (0, 1, 2) or animation["AUTOLANECHANGE_MSG"]):
+    return 0
+  _, change = _sorento_lane_indications(CS, md.meta.desire.raw, now)
+  if change:
+    side = "LEFT" if change in (1, 3) else "RIGHT"
+    if ((out.rightBlinker if side == "LEFT" else out.leftBlinker)
+        or oem_bsd_indicator(getattr(CS, "cp_bsm", None), now, side)):
+      return 0
+  return change
+
+
+def create_ev9_hud(packer, CS, CAN, CC, now):
+  stock = ev9_hud_stock(CS, now)
+  if not stock:
+    return []
+  out, hud = CS.out, CC.hudControl
+  active = _centering_display_active(out, CC.latActive)
+  standby = out.latEnabled and not (out.steerFaultTemporary or out.steerFaultPermanent)
+  values = stock.copy()
+  # Leave warning and unknown icon codes intact. Cruise engagement is independent of LFA.
+  if stock["LFA_ICON"] in (0, 1, 2):
+    values["LFA_ICON"] = 2 if active else 1 if standby else 0
+  if stock["LKA_ICON"] in (0, 3, 4):
+    values["LKA_ICON"] = 4 if active else 3 if standby else 0
+  _apply_driver_monitoring_alert(values, hud, stock)
+  warning = (out.stockFcw or out.stockAeb or str(hud.visualAlert) != "none" or stock["BACKGROUND"] in (4, 6)
+             or stock["FCA_ICON"] or stock["FCA_ALT_ICON"] or stock["FCA_IMAGE"]
+             or any(values[f"ALERTS_{i}"] for i in range(1, 6)))
+  if not warning:
+    cruise = CC.enabled and CC.longActive
+    if not stock["BACKGROUND"] and (active or cruise):
+      values["BACKGROUND"] = _select_cluster_background(cruise, active, False, 0)
+    if cruise and not stock["CAR_CIRCLE"]:
+      values["CAR_CIRCLE"] = 1
+    change = _ev9_animation(CS, CC, now, stock)
+    if change:
+      side = "LEFT" if change in (1, 3) else "RIGHT"
+      if not stock[f"LCA_{side}_ARROW"]:
+        values[f"LCA_{side}_ARROW"] = 1
+      if change in (3, 4) and not (stock["LANE_LEFT"] or stock["LANE_RIGHT"]):
+        values[f"LANE_{side}"] = 1
+      if stock["LANELINE_LEFT_POSITION"] == stock["LANELINE_RIGHT_POSITION"] == 15:
+        values.update(_camera_lane_positions(CS.cp_cam, now))
+    for side, blinker in (("LEFT", out.leftBlinker), ("RIGHT", out.rightBlinker)):
+      if blinker and not stock[f"LCA_{side}_ARROW"]:
+        values[f"LCA_{side}_ARROW"] = 1
+      if not stock[f"BCA_{side}"] and oem_bsd_indicator(getattr(CS, "cp_bsm", None), now, side):
+        values[f"BCA_{side}"] = 1
+    model = getattr(CS, "modelV2", None)
+    if active and model is not None and model.timestampEof and 0 <= now - model.timestampEof <= 250_000_000:
+      _white_observed_lanes(values, stock, CS, hud, now)
+      if (not change and not out.steeringPressed and not (out.leftBlinker or out.rightBlinker or hud.leftLaneDepart or hud.rightLaneDepart)
+          and not (values["BCA_LEFT"] or values["BCA_RIGHT"] or out.leftBlindspot or out.rightBlindspot)
+          and len(model.laneLineProbs) == 4 and all(0.5 <= model.laneLineProbs[i] <= 1 for i in (1, 2))
+          and values["LANELINE_LEFT"] == values["LANELINE_RIGHT"] == 2):
+        if not stock["CENTERLINE"]:
+          values["CENTERLINE"] = 1
+        if not (stock["LANELINE_CURVATURE"] or stock["LANELINE_CURVATURE_DIRECTION"]):
+          values.update(_cluster_curve_fields(out.steeringAngleDeg) or {})
+    if cruise:
+      speed = hud.setSpeed * (CV.MS_TO_KPH if CS.is_metric else CV.MS_TO_MPH)
+      if not (stock["SETSPEED"] or stock["SETSPEED_HUD"] or stock["vSetDis"]) and hud.speedVisible and 0.5 <= speed <= 255:
+        values.update(SETSPEED=3, SETSPEED_HUD=3, vSetDis=int(speed + 0.5))
+      if not (stock["DISTANCE"] or stock["DISTANCE_SPACING"] or stock["DISTANCE_CAR"]) and 1 <= hud.leadDistanceBars <= 4:
+        values.update(DISTANCE=hud.leadDistanceBars, DISTANCE_SPACING=1, DISTANCE_CAR=2)
+      radar = getattr(CS, "radarState", None)
+      if not stock["TARGET"] and hud.leadVisible and _fresh_display_radar(radar, now):
+        lead = _display_lead(radar)
+        if lead is not None and lead.dRel <= 204.6:
+          values.update(TARGET=1, TARGET_DISTANCE=lead.dRel)
+  edits = {k: v for k, v in values.items() if stock[k] != v}
+  return [_patch_cluster_frame(packer, CAN.ECAN, CS.cp_cam, "ADRV_0x161", 0x161, stock, edits)]
 
 
 def create_lfa_icon_non_camera_scc(packer, CS, CAN, CC, *, ev6_hud=False, now_nanos=None, require_stock=False):
@@ -1553,7 +1653,9 @@ def create_ccnc_messages(CP, packer, CAN, frame, CC, CS, hud_control,
       scene_parser = getattr(CS, "cp_cam", None) if scene_slots else None
       stock_neighbors = _fresh_cluster_rx(scene_parser, "ADRV_0x1ea", 0x1ea, now_nanos) if scene_slots else None
 
-      camera = getattr(CS, "cp_cam", None) if sorento_display and CS.out.canValid and not CS.out.canTimeout else None
+      ev9_display = ev9_camera_cluster(CP)
+      guarded_scene = sorento_display or ev9_display
+      camera = getattr(CS, "cp_cam", None) if guarded_scene and CS.out.canValid and not CS.out.canTimeout else None
       cluster_camera = getattr(CS, "cp_cam", None) if cluster_display and CS.out.canValid and not CS.out.canTimeout else None
       lane_stock = _fresh_cluster_rx(cluster_camera, "ADRV_0x161", 0x161, now_nanos)
       scene_stock = _fresh_cluster_rx(cluster_camera, "CCNC_0x162", 0x162, now_nanos)
@@ -1566,9 +1668,11 @@ def create_ccnc_messages(CP, packer, CAN, frame, CC, CS, hud_control,
         if not lane_curve:
           lane_curve = _sorento_lane_curve(CP, camera, now_nanos)
       radar = getattr(CS, "radarState", None)
-      if sorento_display and not _fresh_display_radar(radar, now_nanos):
+      if guarded_scene and not _fresh_display_radar(radar, now_nanos):
         radar = None
-      if sorento_hud and CS.adrv_0x161 is not None:
+      if ev9_display:
+        ret.extend(create_ev9_hud(packer, CS, CAN, CC, now_nanos))
+      elif sorento_hud and CS.adrv_0x161 is not None:
         cruise = _cluster_cruise_display(CS, CC, hud_control, _display_lead(radar))
         edits = _sorento_hud_edits(sorento_hud, cruise, CS, CC, hud_control, target_lane, sorento_change, lane_curve, centering, now_nanos)
         ret.append(_patch_cluster_frame(packer, CAN.ECAN, camera, "ADRV_0x161", 0x161, sorento_hud, edits))
@@ -1701,14 +1805,25 @@ def create_ccnc_messages(CP, packer, CAN, frame, CC, CS, hud_control,
           rx_counter = values.pop("COUNTER", None)
           values['LEFT_BLINK_HOLD'] = 1 if hold == 3 else 0
           values['RIGHT_BLINK_HOLD'] = 1 if hold == 4 else 0
-          _apply_cluster_lane_lines(values, CS, lat_active, desire)
+          if ev9_display:
+            # Preserve the existing physical lamp hold above, independent of the display.
+            source = _fresh_cluster_rx(camera, "ADRV_0x1ea", 0x1ea, now_nanos)
+            if not source:
+              values["LANE_CHANGING"] = 0
+            elif not source["LANE_CHANGING"]:
+              values["LANE_CHANGING"] = _ev9_animation(CS, CC, now_nanos, sorento_hud)
+            if (source and _centering_display_active(CS.out, lat_active)
+                and not (source["LANELINE_CURVATURE"] or source["LANELINE_CURVATURE_DIRECTION"])):
+              values.update(_cluster_curve_fields(CS.out.steeringAngleDeg))
+          else:
+            _apply_cluster_lane_lines(values, CS, lat_active, desire)
           _normalize_cluster_corner_objects(values)
           if scene_slots:
             _fill_cluster_scene(values, stock_neighbors, scene_slots, ccnc=False,
                                 other_stock=_fresh_cluster_rx(scene_parser, "CCNC_0x162", 0x162, now_nanos))
           ret.append(packer.make_can_msg("ADRV_0x1ea", CAN.ECAN, values, rx_counter=rx_counter))
 
-      if sorento_display:
+      if guarded_scene:
         stock = _fresh_cluster_rx(camera, "CCNC_0x162", 0x162, now_nanos)
         if stock and CS.ccnc_0x162 is not None:
           edits = {}
@@ -1726,7 +1841,7 @@ def create_ccnc_messages(CP, packer, CAN, frame, CC, CS, hud_control,
           _fill_cluster_scene(edits, stock, scene_slots, ccnc=True, other_stock=stock_neighbors)
           if not show_stock_signs:
             edits.update(SIGNS=0, SPEEDLIMIT=0, SPEEDLIMIT_FLASH=0, SPEEDLIMIT_WEATHER=0)
-          elif not (stock["SPEEDLIMIT"] or stock["SPEEDLIMIT_FLASH"] or stock["SPEEDLIMIT_WEATHER"]) and CS.is_metric:
+          elif sorento_display and not (stock["SPEEDLIMIT"] or stock["SPEEDLIMIT_FLASH"] or stock["SPEEDLIMIT_WEATHER"]) and CS.is_metric:
             limit = getattr(CS, "cluster_road_limit_kph", 0)
             if 1 <= limit <= 200:
               edits.update(SPEEDLIMIT=limit, SPEEDLIMIT_FLASH=2)

@@ -790,5 +790,209 @@ def test_sorento_camera_lane_measurement_is_optional_and_display_only():
   state = cam.message_states[0x1b5]
   assert state.ignore_alive and state.ignore_counter
   assert 0x1b5 not in cam.dat
+  cp.carFingerprint = hyundaicanfd.CAR.KIA_EV9
+  cp.flags = int(HyundaiFlags.CANFD | HyundaiFlags.ANGLE_CONTROL)
+  state = CarState.get_can_parsers_canfd(parser_config, cp)[Bus.cam].message_states[0x1b5]
+  assert state.ignore_alive and state.ignore_counter
   cp.carFingerprint = hyundaicanfd.CAR.KIA_EV6
   assert 0x1b5 not in CarState.get_can_parsers_canfd(parser_config, cp)[Bus.cam].addresses
+
+@pytest.mark.parametrize('enabled,active', [(False, True), (True, False), (True, True), (False, False)])
+def test_ev9_camera_lfa_follows_lateral_only(enabled, active):
+  # Compare against the same angle packet with matching cruise/lateral status.
+  # No steering command, authority, mode, counter or reserved field may change.
+  def pack(cruise, platform):
+    packer = CANPacker('hyundai_canfd_generated')
+    cp = SimpleNamespace(carFingerprint=platform, flags=HyundaiFlags.CANFD | HyundaiFlags.ANGLE_CONTROL)
+    messages = hyundaicanfd.create_steering_messages(packer, cp, SimpleNamespace(ECAN=0), cruise, active, 0, 5., 12, True)
+    assert len(messages) == 1
+    addr, data, bus = messages[0]
+    assert (addr, bus) == (0x12a, 0)
+    assert int.from_bytes(data[:2], 'little') == hyundaicanfd.hkg_can_fd_checksum(addr, None, data)
+    return data, get_raw_value(data, packer.dbc.addr_to_msg[addr].sigs['LKA_ICON'])
+
+  ev9, icon = pack(enabled, hyundaicanfd.CAR.KIA_EV9)
+  assert icon == (2 if active else 1)
+  assert ev9 == pack(active, hyundaicanfd.CAR.KIA_EV6_PE)[0]
+  assert pack(enabled, hyundaicanfd.CAR.KIA_EV6_PE)[1] == (2 if enabled else 1)
+
+
+@pytest.fixture
+def ev9_cluster(sorento_cluster):
+  f = sorento_cluster
+  f.cp.carFingerprint = hyundaicanfd.CAR.KIA_EV9
+  f.cp.flags |= HyundaiFlags.CANFD | HyundaiFlags.ANGLE_CONTROL
+  f.control.enabled = False
+  f.model.laneLineProbs = [0., .8, .7, 0.]
+  return f
+
+
+def test_ev9_normal_camera_controller(ev9_cluster, monkeypatch):
+  from opendbc.car.hyundai.tests.test_steering_handover_controller import setup_controller
+  f = ev9_cluster
+  f.send(hud={})
+  cp = structs.CarParams(carFingerprint=f.cp.carFingerprint, flags=int(HyundaiFlags.CANFD | HyundaiFlags.ANGLE_CONTROL),
+                         wheelbase=3.1, steerRatio=16.02, steerControlType="angle")
+  cluster = hyundaicanfd.create_lfahda_cluster
+  controller, cs, cc, _ = setup_controller(monkeypatch, camera=False, cp_override=cp)
+  monkeypatch.setattr(hyundaicanfd, "create_lfahda_cluster", cluster)
+  cs.out, cs.cp_cam, cs.adrv_0x161 = f.state.out, f.state.cp_cam, f.state.adrv_0x161
+  cs.modelV2 = f.model
+  cs.lfahda_cluster = {"COUNTER": 0, "HDA_InfoPUDis": 0, "HDA_InfoPUDis1": 0}
+  cc.enabled = False
+  for age in (0, 150_000_001):
+    controller.frame = 5 if age else 0
+    if age:
+      cc.hudControl.driverMonitoringAlert = 3
+    _, messages = controller.update(cc.as_reader(), cs, f.now + age)
+    for addr, key, expected in ((0x12a, "LKA_ICON", 2), (0x1e0, "HDA_LFA_SymSta", 2), (0x161, "LFA_ICON", 2)):
+      frames = [data for a, data, bus in messages if a == addr and bus == 0]
+      if age and addr == 0x161:
+        assert not frames
+        continue
+      assert len(frames) == 1
+      sigs = controller.packer.dbc.addr_to_msg[addr].sigs
+      assert get_raw_value(frames[0], sigs[key]) == expected
+      if addr == 0x1e0:
+        assert get_raw_value(frames[0], sigs["HDA_CntrlModSta"]) == 0
+      if age and addr == 0x1e0:
+        assert get_raw_value(frames[0], sigs["HDA_InfoPUDis"]) == 5
+
+
+def test_ev9_camera_standby_and_fault(ev9_cluster):
+  f = ev9_cluster
+  f.state.out.latEnabled = True
+  f.control.latActive = False
+  assert f.send(hud={})[0x161]["LFA_ICON"] == 1
+  f.control.latActive = True
+  f.state.out.steerFaultTemporary = True
+  assert f.send()[0x161]["LFA_ICON"] == 0
+  f.state.out.canTimeout = True
+  assert 0x161 not in f.send()
+
+
+def test_ev9_camera_observations(ev9_cluster):
+  f = ev9_cluster
+  hud = f.send(hud={"NAV_ICON": 1})[0x161]
+  assert (hud["LFA_ICON"], hud["LKA_ICON"], hud["NAV_ICON"]) == (2, 4, 1)
+  assert (hud["CENTERLINE"], hud["LANELINE_LEFT"], hud["LANELINE_RIGHT"]) == (1, 2, 2)
+  assert not any(hud[k] for k in ("HDA_ICON", "SETSPEED", "TARGET", "DISTANCE"))
+  f.state.out.rightBlinker = True
+  f.model.timestampEof -= 250_000_001
+  hud = f.send()[0x161]
+  assert hud["LCA_RIGHT_ARROW"] == 1
+  assert not any(hud[k] for k in ("CENTERLINE", "LANELINE_LEFT", "LANELINE_RIGHT"))
+  assert 0x161 not in f.send(age=150_000_001)
+
+
+def test_ev9_camera_warning_priority(ev9_cluster):
+  f = ev9_cluster
+  f.control.hudControl.driverMonitoringAlert = 3
+  stock = dict(LKA_ICON=1, ALERTS_2=7, SOUNDS_2=2, BACKGROUND=6, LANELINE_RIGHT=4, DAW_ICON=1)
+  hud = f.send(hud=stock)[0x161]
+  assert all(hud[k] == v for k, v in stock.items())
+  assert hud["CENTERLINE"] == 0
+  hud = f.send(hud={})[0x161]
+  assert (hud["ALERTS_2"], hud["SOUNDS_2"]) == (2, 3)
+
+
+def test_ev9_camera_longitudinal(ev9_cluster):
+  from openpilot.cereal import log
+  f = ev9_cluster
+  radar = f.state.radarState = log.RadarState.new_message(mdMonoTime=f.now)
+  radar.leadOne.status, radar.leadOne.dRel = True, 20.
+  h = f.control.hudControl
+  h.speedVisible, h.setSpeed, h.leadDistanceBars, h.leadVisible = True, 20., 3, True
+  assert f.send(hud={})[0x161]["TARGET"] == 0
+  f.control.enabled = f.control.longActive = True
+  hud = f.send()[0x161]
+  assert (hud["vSetDis"], hud["DISTANCE"], hud["TARGET"]) == (72, 3, 1)
+  radar.mdMonoTime -= 250_000_001
+  assert f.send()[0x161]["TARGET"] == 0
+
+
+def test_ev9_ccnc_scene_requires_live_camera_scc(ev9_cluster):
+  from openpilot.cereal import log
+  f = ev9_cluster
+  radar = f.state.radarState = log.RadarState.new_message(mdMonoTime=f.now)
+  radar.leadOne.status, radar.leadOne.dRel = True, 24.
+  lead = radar.init("leadsLeft", 1)[0]
+  lead.status, lead.radar, lead.dRel, lead.yRel = True, True, 18., 3.
+  f.state.cluster_road_limit_kph = 90
+  assert 0x162 not in f.send()
+  scene = f.send(scene=dict(RF_DETECT=7, RF_DETECT_DISTANCE=13., SPEEDLIMIT=60))[0x162]
+  assert (scene["FF_DETECT"], scene["LF_DETECT"], scene["RF_DETECT"], scene["SPEEDLIMIT"]) == (1, 1, 7, 60)
+  radar.mdMonoTime -= 250_000_001
+  scene = f.send(scene={"FF_DETECT": 9, "FAULT_HDA": 1})[0x162]
+  assert (scene["FF_DETECT"], scene["LF_DETECT"], scene["FAULT_HDA"], scene["SPEEDLIMIT"]) == (9, 0, 1, 0)
+  assert 0x162 not in f.send(age=150_000_001)
+  f.cp.flags &= ~HyundaiFlags.CAMERA_SCC
+  assert 0x162 not in f.send(scene={})
+
+
+def test_ev9_ecu_harness_excluded(ev9_cluster):
+  cp = ev9_cluster.cp
+  cp.flags |= HyundaiFlags.CANFD_HDA2
+  assert not hyundaicanfd.ev9_camera_cluster(cp)
+
+
+@pytest.mark.parametrize("side,check", [("left", 1), ("right", 2)])
+def test_ev9_ccnc_animation_cycle(ev9_cluster, side, check):
+  f = ev9_cluster
+  edge = side.upper()
+  f.model.meta.laneChangeDirection = side
+  setattr(f.state.out, side + "Blinker", True)
+  f.model.meta.laneChangeState = "preLaneChange"
+  stock = dict(LANELINE_LEFT_POSITION=15, LANELINE_RIGHT_POSITION=15)
+  lanes = dict(LEFT_POSITION=-1.2, RIGHT_POSITION=2.4, LEFT_QUAL=2, RIGHT_QUAL=3)
+  frames = f.send(hud=stock, lanes=lanes, animation={})
+  hud = frames[0x161]
+  assert (hud["BACKGROUND"], hud["CAR_CIRCLE"], hud["LCA_" + edge + "_ARROW"]) == (3, 0, 1)
+  assert (hud["LANELINE_LEFT_POSITION"], hud["LANELINE_RIGHT_POSITION"]) == (10, 20)
+  assert frames[0x1ea]["LANE_CHANGING"] == check and not hud["LANE_" + edge]
+  assert not (frames[0x1ea]["LEFT_BLINK_HOLD"] or frames[0x1ea]["RIGHT_BLINK_HOLD"])
+  setattr(f.state.out, side + "Blinker", False)
+  for phase in ("laneChangeStarting", "laneChangeFinishing"):
+    f.model.meta.laneChangeState = phase
+    frames = f.send(hud=stock, lanes=lanes, lane_age=150_000_001)
+    assert frames[0x161]["LANELINE_LEFT_POSITION"] == 15
+    assert frames[0x161]["LANE_" + edge] == 1 and not frames[0x161]["CENTERLINE"]
+    assert frames[0x1ea]["LANE_CHANGING"] == check + 2
+  setattr(f.state.out, side + "Blindspot", True)
+  assert f.send()[0x1ea]["LANE_CHANGING"] == 0
+  setattr(f.state.out, side + "Blindspot", False)
+  assert f.send(hud={"BACKGROUND": 6})[0x1ea]["LANE_CHANGING"] == 0
+  assert f.send(hud={}, animation={"HDA_MODE2": 5})[0x1ea]["LANE_CHANGING"] == 0
+  f.model.timestampEof -= 250_000_001
+  assert f.send(animation={})[0x1ea]["LANE_CHANGING"] == 0
+  f.model.timestampEof = f.now
+  f.model.meta.laneChangeState = "off"
+  f.control.enabled = f.control.longActive = True
+  frames = f.send()
+  assert (frames[0x161]["BACKGROUND"], frames[0x161]["CAR_CIRCLE"], frames[0x1ea]["LANE_CHANGING"]) == (1, 1, 0)
+  assert f.send(animation={"LANE_CHANGING": 4})[0x1ea]["LANE_CHANGING"] == 4
+  assert f.send(age=150_000_001)[0x1ea]["LANE_CHANGING"] == 0
+
+
+@pytest.mark.parametrize("enabled,active", [(False, True), (True, False), (True, True), (False, False)])
+def test_ev9_adas_stock_cruise_icon_only(enabled, active):
+  flags = HyundaiFlags.CANFD | HyundaiFlags.CANFD_HDA2 | HyundaiFlags.CANFD_HDA2_ALT_STEERING | HyundaiFlags.ANGLE_CONTROL | HyundaiFlags.EV
+  cp = SimpleNamespace(carFingerprint=hyundaicanfd.CAR.KIA_EV9, flags=flags, openpilotLongitudinalControl=False, pcmCruise=True)
+  bus = SimpleNamespace(ACAN=0, ECAN=1)
+  assert not hyundaicanfd.ev9_camera_cluster(cp)
+
+  def send():
+    packer = CANPacker("hyundai_canfd_generated")
+    frames = hyundaicanfd.create_steering_messages(packer, cp, bus, enabled, active, 0, 4., 17, True)
+    (addr, data, src), = frames
+    assert (addr, src, len(data)) == (0x110, 0, 32)
+    assert int.from_bytes(data[:2], "little") == hyundaicanfd.hkg_can_fd_checksum(addr, None, data)
+    return data, get_raw_value(data, packer.dbc.addr_to_msg[addr].sigs["LKA_ICON"])
+
+  data, icon = send()
+  assert icon == (2 if active else 1)
+  cp.carFingerprint = hyundaicanfd.CAR.KIA_EV6_PE
+  baseline, other_icon = send()
+  assert other_icon == (2 if enabled else 1)
+  assert data[2:4] == baseline[2:4] and data[5:] == baseline[5:]
+  assert (data[4] ^ baseline[4]) & 0x3f == 0
