@@ -125,12 +125,21 @@ def smu_metrics(smu):
   return metrics.AvgTemperature[mod.TEMP_HOTSPOT], metrics.AvgTemperature[mod.TEMP_MEM], metrics.AverageSocketPower
 
 
+def configure_guarded_load():
+  """Only for the dedicated diagnostic/replay process, before importing tinygrad."""
+  preflight()
+  cap = power_limit()
+  if not cap or 'AM_PERF_LEVEL' in os.environ or os.environ.get('AM_POWER_LIMIT', str(cap)) != str(cap):
+    raise PowerFault('missing or conflicting guarded power profile')
+  os.environ['AM_POWER_LIMIT'] = str(cap)
+  return cap
+
+
 def diagnostic_load():
   """The manual hardware check must use the same exclusive owner and power policy as modeld."""
   from openpilot.selfdrive.modeld.precompiled_worker import claim_gpu_owner
-  from openpilot.selfdrive.modeld.egpu_power import configure_chestnut_power
   claim_gpu_owner()
-  cap = configure_chestnut_power()
+  cap = configure_guarded_load()
   from tinygrad import Device, Tensor
   guard = attach(Device['AMD'], cap)
   x = Tensor.rand(1 << 20).realize()
@@ -167,12 +176,22 @@ def auxiliary_low(sm, now_ns):
   return str(state.pandaType) != 'unknown' and state.voltage < MIN_MV
 
 
+BOARD_CEILING_UW = 150_000_000
+
+
+def board_budget_uw(direct):
+  # A confirmed socket label sets the input budget, independently of GPU PPT.
+  if type(direct) is not int or direct not in policy.DIRECT_PPT:
+    raise PowerFault('invalid direct socket rating')
+  return min(BOARD_CEILING_UW, direct * 700_000, 120_000_000 if direct == 180 else BOARD_CEILING_UW)
+
+
 def bridge_power_uw(mv, ma, fault, *, direct=None):
   if type(fault) is not bool or fault:
     raise PowerFault('supply fault')
   if type(mv) is not int or not MIN_MV <= mv <= 16000:
     raise PowerFault('voltage outside qualified window')
-  budget = BRIDGE_BUDGET_UW if direct is None else direct * 700_000
+  budget = BRIDGE_BUDGET_UW if direct is None else board_budget_uw(direct)
   # Never spend the current reserve by drawing more amps at lower voltages.
   if type(ma) is not int or ma <= 0 or max(mv, 12000 if direct else 0) * ma >= budget:
     raise PowerFault('current unavailable or bridge budget exhausted')
@@ -195,7 +214,7 @@ def preflight():
       after = usb.get_usbgpu_device()
       if sample is None or after != before:
         raise PowerFault('unstable bridge at startup')
-      if bridge_power_uw(sample.voltage_mv, sample.current_ma, sample.fault, direct=direct) >= direct * 700_000 - 5_000_000:
+      if bridge_power_uw(sample.voltage_mv, sample.current_ma, sample.fault, direct=direct) >= board_budget_uw(direct) - 5_000_000:
         raise PowerFault('no startup headroom')
     except PowerFault:
       raise
@@ -244,7 +263,7 @@ class BridgeWatchdog:
       raise PowerFault('supply watchdog missed deadline')
     # A slow graph cannot derate through the SMU until its next safe boundary.
     # On loss of reserve stop the worker, including during lat2v weight upload.
-    if power >= self.direct * 700_000 - 5_000_000:
+    if power >= board_budget_uw(self.direct) - 5_000_000:
       raise PowerFault('direct 12V headroom exhausted')
     self.snapshot = (started, data)
 
@@ -299,7 +318,7 @@ class PowerGuard:
       power = bridge_power_uw(mv, ma, fault, direct=self.direct)
       if not 0 <= self.clock() - start <= SAMPLE_TIMEOUT_MS / 1000:
         raise PowerFault('late voltage sample')
-      derate = power >= (DERATE_UW if self.direct is None else self.direct * 700_000 - 10_000_000)
+      derate = power >= (DERATE_UW if self.direct is None else board_budget_uw(self.direct) - 10_000_000)
       socket = {}
       reading = None
       if self.rating is not None:

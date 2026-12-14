@@ -168,13 +168,13 @@ def test_meter_rechecked_after_bridge_enumeration(monkeypatch, after):
 
 
 def test_manual_diagnostic_cannot_load_before_power_check(monkeypatch):
-  from openpilot.selfdrive.modeld import egpu_power, precompiled_worker
+  from openpilot.selfdrive.modeld import precompiled_worker
   order = []
   def refuse():
     order.append('preflight')
     raise guard.PowerFault('unverified supply')
   monkeypatch.setattr(precompiled_worker, 'claim_gpu_owner', lambda: order.append('lock'))
-  monkeypatch.setattr(egpu_power, 'configure_chestnut_power', refuse)
+  monkeypatch.setattr(guard, 'preflight', refuse)
   with pytest.raises(guard.PowerFault, match='unverified supply'):
     guard.diagnostic_load()
   assert order == ['lock', 'preflight']
@@ -313,3 +313,44 @@ def test_duplicate_meter_field_is_never_accepted(tmp_path):
   path.chmod(0o600)
   with pytest.raises(guard.PowerFault, match='ambiguous'):
     guard.socket_sample(150, path=path, clock=lambda: 2)
+
+
+@pytest.mark.parametrize("rating,budget", [(120, 84), (150, 105), (180, 120)])
+def test_direct_input_budget(rating, budget):
+  assert guard.BOARD_CEILING_UW == 150_000_000
+  assert guard.board_budget_uw(rating) == budget * 1_000_000
+  ma = budget * 80
+  assert guard.bridge_power_uw(12500, ma - 1, False, direct=rating) == 12500 * (ma - 1)
+  with pytest.raises(guard.PowerFault):
+    guard.bridge_power_uw(12500, ma, False, direct=rating)
+
+
+@pytest.mark.parametrize("rating", [None, 0, 180.0, True, 240])
+def test_unconfirmed_direct_input(rating):
+  with pytest.raises(guard.PowerFault):
+    guard.board_budget_uw(rating)
+
+
+def test_direct_watchdog_reserve(monkeypatch, tmp_path):
+  monkeypatch.setattr(guard, "TRIP", tmp_path / "trip")
+  guard.BridgeWatchdog(lambda: (12500, 9199, False), 180, clock=lambda: 1)
+  with pytest.raises(guard.PowerFault, match="headroom"):
+    guard.BridgeWatchdog(lambda: (12500, 9200, False), 180, clock=lambda: 1)
+
+
+def test_guarded_worker_ppt_is_separate_from_board_budget(monkeypatch):
+  monkeypatch.setattr(guard, "preflight", lambda: None)
+  monkeypatch.setattr(guard.policy, "C4", True)
+  monkeypatch.setattr(guard, "STANDARD_ONLY", False)
+  monkeypatch.setattr(guard.policy, "direct_rating", lambda: 180)
+  monkeypatch.setattr(guard, "TRIP", SimpleNamespace(exists=lambda: False))
+  monkeypatch.delenv("AM_PERF_LEVEL", raising=False)
+  monkeypatch.setenv("AM_POWER_LIMIT", "150")
+  with pytest.raises(guard.PowerFault):
+    guard.configure_guarded_load()
+  monkeypatch.delenv("AM_POWER_LIMIT")
+  assert guard.configure_guarded_load() == 100
+  assert guard.os.environ["AM_POWER_LIMIT"] == "100"
+  monkeypatch.setattr(guard.policy, "direct_rating", lambda: None)
+  with pytest.raises(guard.PowerFault):
+    guard.configure_guarded_load()

@@ -78,7 +78,15 @@ function ensure_python_package {
   fi
 
   echo "${package_name} installing from local wheel."
-  if [ "$install_dependencies" = "1" ]; then
+  if [ "$package_name" = "comma-deps-raylib==6.0.0.1.post103" ]; then
+    local wheel="$wheel_dir/comma_deps_raylib-6.0.0.1.post103-py3-none-manylinux_2_28_aarch64.whl"
+    local digest="d9b9bebb39167442bacf627958d57ae95e452550ced1b68337cbf2a73375856a"
+    if ! printf '%s  %s\n' "$digest" "$wheel" | sha256sum -c -; then
+      echo "Missing or corrupt offline Raylib wheel; cannot restore the EGL UI."
+      return 1
+    fi
+    install_runtime_python_package --no-index --no-deps "$wheel"
+  elif [ "$install_dependencies" = "1" ]; then
     install_runtime_python_package --no-index --find-links "$wheel_dir" "$package_name"
   else
     install_runtime_python_package --no-index --no-deps --find-links "$wheel_dir" "$package_name"
@@ -150,9 +158,14 @@ function runtime_packages {
   "$check" "cv2; assert cv2.__version__ == '4.13.0'; assert hasattr(cv2.dnn, 'readNetFromONNX')" \
     "opencv-python-headless==4.13.0.92" 0
 
-  # Native 3D uses CPU LiteRT for two cameras and ONNX Runtime for occupancy.
-  # Both offline wheels use the image's NumPy and install only into pydeps.
   if [ -f /TICI ] || [ -f /AGNOS ]; then
+    # AGNOS 20.8 ships a CPU renderer that imports successfully but cannot
+    # supply the EGL context required by both native camera views.
+    "$check" "pyray; from openpilot.common.raylib_egl import check_backend; check_backend()" \
+      "comma-deps-raylib==6.0.0.1.post103" 1 || return 1
+
+    # Native 3D uses CPU LiteRT for two cameras and ONNX Runtime for occupancy.
+    # Both offline wheels use the image's NumPy and install only into pydeps.
     "$check" "ai_edge_litert.interpreter; from importlib.metadata import version; assert version('ai-edge-litert') == '2.4.1'" \
       "ai-edge-litert==2.4.1" 0
     "$check" "onnxruntime; assert onnxruntime.__version__ == '1.22.1'; assert 'CPUExecutionProvider' in onnxruntime.get_available_providers()" \
@@ -199,6 +212,11 @@ function show_agnos_update_failure {
 }
 
 function agnos_init {
+  if [ -z "${AGNOS_MANIFEST:-}" ] || [ -z "${AGNOS_VERSION:-}" ] || [ ! -r "$DIR/$AGNOS_MANIFEST" ]; then
+    show_agnos_update_failure "Could not select an AGNOS image for this device. No partitions were written."
+    return 1
+  fi
+
   # TODO: move this to agnos
   sudo rm -f /data/etc/NetworkManager/system-connections/*.nmmeta
   # Cache repair runs under the common cache guard before any Params build.
@@ -212,18 +230,11 @@ function agnos_init {
 
   export AGNOS_UPDATE_CONFIRMATION_FILE="${AGNOS_UPDATE_CONFIRMATION_FILE:-/data/agnos-update-confirmed}"
 
-  # Check if AGNOS update is required
   if [ "$(< /VERSION)" != "$AGNOS_VERSION" ]; then
     AGNOS_PY="$DIR/openpilot/system/hardware/tici/agnos.py"
-    MANIFEST="$DIR/openpilot/system/hardware/tici/agnos.json"
-    MODEL="$(tr -d '\000\r\n' 2>/dev/null < /sys/firmware/devicetree/base/model | tr '[:upper:]' '[:lower:]')"
-    MODEL="${MODEL#comma }"
-    if [ "$MODEL" = "c3" ] || [ "$MODEL" = "tici" ]; then
-      MANIFEST="$DIR/openpilot/system/hardware/tici/agnos-tici.json"
-    fi
+    local MANIFEST="$DIR/$AGNOS_MANIFEST"
     echo "AGNOS_PY=${AGNOS_PY}"
     echo "MANIFEST=${MANIFEST}"
-    echo "MODEL=${MODEL}"
 
     # A completed inactive slot only needs activation and a reboot. Check this
     # before any network or standalone-UI dependency work.
