@@ -20,7 +20,8 @@ def load_engine(key, w, h, validate_device=None):
   model = library.model_file(key)
   big = entry['big']
   warp = library.warp_directory() / f"{'big_' if big else ''}driving_warp_{w}x{h}_tinygrad.pkl"
-  if library.digest(model) != entry['sha256'] or library.digest(warp) != library.WARPS[warp.name][0]:
+  # Host-sampled profiles do not load the separate stock GPU warp.
+  if library.digest(model) != entry['sha256'] or ('camera_view' not in entry and library.digest(warp) != library.WARPS[warp.name][0]):
     raise ValueError('sunnypilot model or camera kernel checksum mismatch')
   if big:
     from openpilot.selfdrive.modeld.precompiled_worker import claim_gpu_owner
@@ -40,14 +41,15 @@ def load_engine(key, w, h, validate_device=None):
   from openpilot.sunnypilot.modeld_v2.model_adapters import get_model_adapter
   from openpilot.sunnypilot.modeld_v2.inference import Inference
   if big:
-    from openpilot.selfdrive.modeld.egpu_power_guard import attach
     usb = Device['AMD'].is_usb
     if (usb() if callable(usb) else usb) is not True:
       raise RuntimeError('USB AMD backend required')
-    guard = attach(Device['AMD'], cap)
   if validate_device is not None:
     validate_device(Device['AMD'])
   device = 'AMD' if big else 'QCOM'
+  if 'camera_view' in entry:
+    from openpilot.sunnypilot.modeld_v2.tw_runtime import create_engine
+    return create_engine(model, entry, int(w), int(h), Device[device])
   jits = load_model(str(model), extend=fused_with_warp(int(w), int(h), big))
   adapter = get_model_adapter(jits, int(w), int(h), device, device, jits['metadata'].get('warp_dev',device), big)
   engine = Inference(adapter, entry)
@@ -81,6 +83,9 @@ def main():
     from openpilot.selfdrive.modeld.gpu_workload import GpuWorkload
     workload = GpuWorkload(Device["AMD"], key) if engine.chestnut else None
     adapter = engine.adapter
+    if 'fidx' in adapter.numpy_inputs:
+      from openpilot.common.params import Params
+      engine.fidx = library.model_fidx(Params())
     shared = mmap.mmap(int(file_fd), 0)
     size = len(shared) // 2
     count = camera_bytes(adapter, size)
@@ -89,7 +94,12 @@ def main():
     # Exercise the selected model's actual output contract before declaring it loadable.
     dummy = {'desire_pulse': np.zeros(8), 'lateral_control_params': np.zeros(2),
              'action_t': np.zeros(2), 'traffic_convention': np.array([1., 0.])}
-    transforms = {name: np.eye(3, dtype=np.float32) for name in ('img', 'big_img')}
+    sampled = 'camera_view' in library.catalog().get(key, {})
+    if sampled:
+      from openpilot.sunnypilot.modeld_v2.tw_runtime import startup_transforms
+      transforms = startup_transforms((int(w), int(h)))
+    else:
+      transforms = {name: np.eye(3, dtype=np.float32) for name in ('img', 'big_img')}
     # Exercise consecutive queue submissions and AMD readback before handing
     # the worker to modeld. A single successful warp does not cover frame two.
     for _ in range(3 if engine.chestnut else 1):
@@ -98,8 +108,11 @@ def main():
       engine.run(frames, transforms, dummy)
       if engine.chestnut and Device['AMD'].error_state.host.view(fmt='q')[0]:
         raise RuntimeError('AMD runtime error during sunnypilot warmup')
+    if sampled:
+      engine.check_cadence(frames, Device['AMD'] if engine.chestnut else None)
     engine.reset()
     conn.send((True, [k for k in ('nav_map', 'navigation') if k in adapter.numpy_inputs]))
+    next_report = 0.
     while True:
       cmd = conn.recv()
       if isinstance(cmd, str) and cmd == 'reset':
@@ -118,7 +131,13 @@ def main():
           raise RuntimeError('AMD runtime error')
         conn.send((True, (cmd[1], output) if paired else output))
         if workload:
-          workload.completed(started, time.monotonic())
+          finished = time.monotonic()
+          workload.completed(started, finished)
+          if hasattr(engine, 'sample_ms') and finished >= next_report and finished-started >= .05:
+            from openpilot.selfdrive.modeld.egpu_events import log_event
+            next_report = finished + 5.
+            log_event('sunny_sampled_slow', model=key, sampling_ms=round(engine.sample_ms, 2),
+                      worker_ms=round((finished-started)*1000, 2))
   except (EOFError, BrokenPipeError):
     pass
   except Exception as exc:

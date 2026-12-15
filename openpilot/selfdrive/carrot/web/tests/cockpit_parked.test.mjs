@@ -178,7 +178,7 @@ test('preview can reverse in mid-open, several panels move independently, D clos
   controller.destroy();
 });
 
-test('all 24 preloaded bodies have articulated panels, fixed hinges and exact closed geometry',()=>{
+test('all preloaded bodies have articulated panels, fixed hinges and exact closed geometry',()=>{
   for(const id of Object.keys(showroomModels)){
     const b=readFileSync(new URL('../assets/showroom/'+id+'.bin',import.meta.url));
     const asset={id,height:1.7,data:b.buffer.slice(b.byteOffset,b.byteOffset+b.byteLength)},body=createClusterBody();
@@ -200,4 +200,30 @@ test('all 24 preloaded bodies have articulated panels, fixed hinges and exact cl
     assert.equal(draw({door:0,frunk:0,trunk:0,charge:0}).geometry,closed);
     body.dispose();
   }
+});
+
+test('Sorento driver preview moves just the left front hinge and closes on departure',()=>{
+  const {controller,frame}=interaction();
+  frame(0);
+  assert.ok(controller.toggle('driver'));
+  assert.equal(frame(380).parts.driver,.5);
+  const opened=frame(900);
+  assert.equal(opened.yaw,0);
+  const b=readFileSync(new URL('../assets/showroom/sorento.bin',import.meta.url));
+  const asset={id:'sorento',height:1.7,data:b.buffer.slice(b.byteOffset,b.byteOffset+b.byteLength)};
+  const body=createClusterBody();
+  const update=parts=>body.update(asset,{id:asset.id},{},null,parts).material.uniforms.joints.value;
+  const joints=update(opened.parts);
+  assert.ok(!joints[1].equals(joints[0]));
+  for(const joint of joints.slice(2))assert.ok(joint.equals(joints[0]));
+  update({door:1});
+  assert.ok(joints[1].equals(joints[0]));
+  for(const joint of joints.slice(2,5))assert.ok(!joint.equals(joints[0]));
+  const exit={returning:true,done:false};
+  frame(1000,exit);
+  assert.equal(frame(1400,exit).parts.driver,0);
+  controller.sample({done:true},'ev6',true,false,1500);
+  assert.equal(controller.toggle('driver'),false);
+  body.dispose();
+  controller.destroy();
 });

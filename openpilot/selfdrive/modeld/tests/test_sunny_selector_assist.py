@@ -11,8 +11,8 @@ def test_choices_keep_named_aliases_and_freeze_boot(tmp_path, monkeypatch):
   monkeypatch.setenv('CARROT_BIG_MODEL_DIR', str(tmp_path))
   small = [k for k,v in sunny.catalog().items() if not v['big']]
   big = [k for k,v in sunny.catalog().items() if v['big']]
-  assert (len(small), len(big)) == (79,26)
-  assert len({v['sha256'] for v in sunny.catalog().values()}) == 101
+  assert (len(small), len(big)) == (81,29)
+  assert len({v['sha256'] for v in sunny.catalog().values()}) == 103
   sunny.save('small', small[0])
   sunny.save('big', big[-1])
   sunny.freeze_boot()
@@ -23,6 +23,29 @@ def test_choices_keep_named_aliases_and_freeze_boot(tmp_path, monkeypatch):
   assert sunny.key_for(False) == small[-1] and not sunny.prefs(True).get('assistant')
   with pytest.raises(ValueError):
     sunny.select(False, small[-1], lambda:False)
+
+
+@pytest.mark.parametrize('tw', (sunny.ETCW_TW, sunny.ETCW_DUAL, sunny.ETCW_FOVEATED))
+def test_tw_owns_its_runtime_identity_and_reuses_etcw_download(tmp_path, monkeypatch, tw):
+  from openpilot.selfdrive.modeld import model_downloads
+  monkeypatch.setenv('CARROT_BIG_MODEL_DIR', str(tmp_path))
+  assert sunny.catalog()[tw]['big'] and sunny.catalog()[tw]['weight_key'] == sunny.ETCW
+  assert 'source_key' not in sunny.catalog()[tw]
+  assert sunny.model_file(tw) == sunny.model_file(sunny.ETCW)
+  group, = [g for g in model_downloads._groups() if tw in dict(g)]
+  assert group[0][0] == sunny.ETCW
+  assert set(dict(group)) == {sunny.ETCW, sunny.ETCW_CHOICE, sunny.ETCW_TW, sunny.ETCW_DUAL, sunny.ETCW_FOVEATED}
+  with pytest.raises(ValueError):
+    sunny.choose_model(True, tw, lambda: False)
+  with pytest.raises(ValueError):
+    sunny.choose_model(False, tw, lambda: True)
+  monkeypatch.setattr(sunny, 'prepare_catalog_model', lambda *args: None)
+  sunny.choose_model(True, tw, lambda: True)
+  sunny.freeze_boot()
+  assert sunny.key_for(True, True) == tw
+  sunny.choose_model(True, sunny.ETCW, lambda: True)
+  assert sunny.key_for(True) == sunny.ETCW and sunny.key_for(True, True) == tw
+  assert tw in model_downloads._protected()
 
 
 def test_versioned_external_choice_keeps_verified_source_and_independent_selection(tmp_path, monkeypatch):

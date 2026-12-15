@@ -21,6 +21,9 @@ from openpilot.common.model_download import copy_download, notify
 # paired with sunnypilot modeld_v2 at abada631, which reads both catalog generations.
 LAT2V = 'lat2v'
 ETCW = 'sunny-28-24-b42fec8f40'
+ETCW_TW = f'{ETCW}-tw-sides-v1'
+ETCW_DUAL = f'{ETCW}-tw-dual-v2'
+ETCW_FOVEATED = f'{ETCW}-pr2144-tw-v1'
 ETCW_REVISION = 2
 ETCW_CHOICE = f'{ETCW}-r{ETCW_REVISION}'
 LAT2V_NAME = 'lat2v (Nvidia)'
@@ -40,6 +43,11 @@ WARPS = {
 }
 
 
+def model_fidx(params):
+  value = params.get("ModelFidx", return_default=True)
+  return value if type(value) is int and 1 <= value <= 6 else 3
+
+
 def versioned_label(label, revision):
   family, separator, attribution = label.partition('(')
   return f'{family.rstrip()}-{revision}{separator}{attribution}'
@@ -49,6 +57,12 @@ def versioned_label(label, revision):
 def catalog():
   entries = json.loads((library.DIRECTORY / 'sunnypilot.json').read_bytes())
   entries[ETCW_CHOICE] = {**entries[ETCW], 'name': versioned_label(LAT2V_NAME, ETCW_REVISION), 'source_key': ETCW}
+  # Same immutable file, different camera pipeline. Never collapse this ID to the stock worker.
+  entries[ETCW_TW] = {**entries[ETCW], 'name': 'ETCW Driving Full View TW (Experimental)', 'weight_key': ETCW, 'camera_view': 'sides'}
+  entries[ETCW_DUAL] = {**entries[ETCW], 'name': 'ETCW Driving Full View TW Dual (Experimental)',
+                        'weight_key': ETCW, 'camera_view': 'dual'}
+  entries[ETCW_FOVEATED] = {**entries[ETCW], 'name': 'ETCW Driving Foveated TW 2144 (Experimental)',
+                            'weight_key': ETCW, 'camera_view': 'etcw2144'}
   return entries
 
 
@@ -268,7 +282,7 @@ def prepare_catalog_model(big, key, offroad, progress=None):
     raise ValueError('Park before selecting a model')
   install_runtime(offroad, progress)
   for name, (sha, size) in WARPS.items():
-    if name.startswith('big_') == big:
+    if 'camera_view' not in entry and name.startswith('big_') == big:
       path = warp_directory() / name
       notify(progress, 'verifying', name)
       if not path.is_file() or digest(path) != sha:

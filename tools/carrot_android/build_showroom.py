@@ -130,7 +130,6 @@ def cluster(model):
 # They do not define a vehicle's physical or sensing dimensions.
 PROFILES = {
   # length, width, height, wheelbase, rear glass rake, windscreen shift, wheel pairs
-  'sorento': (4.815,1.90,1.70,2.815,0,0,5),
   'picanto': (3.605,1.595,1.485,2.40,.06,-.11,4),
   'stonic': (4.165,1.76,1.52,2.58,.18,-.08,5),
   'palisade': (5.06,1.98,1.805,2.97,-.22,.12,6),
@@ -173,13 +172,16 @@ def passenger(model):
     elif model in ('picanto','kona','custin','stonic') and x>1.1:
       top-=.064*min(1,(x-1.1)/1.2)*min(1,(z-.88)/.18)
     return pos+slope,y*breadth/1.90,top
-  def quad(a,b,c,d,mat):
-    a,b,c,d=map(shape,(a,b,c,d))
+
+  def emit(a,b,c,d,mat):
     x,y,z = (u-v for u,v in zip(b,a))
     i,j,k = (u-v for u,v in zip(d,a))
     normal = (y*k-z*j,z*i-x*k,x*j-y*i)
     for p in (a,b,c,a,c,d):
       mesh.extend(vertex(p,normal,mat))
+
+  def quad(a,b,c,d,mat):
+    emit(*map(shape,(a,b,c,d)),mat)
 
   def strip(a,b,mat):
     for i in range(1,len(a)):
@@ -210,9 +212,10 @@ def passenger(model):
   def width(z):
     return interp([(r[0],r[3]) for r in profiles],z)
 
+  wheel_z=.377
   def edge(x):
     d=min(abs(x-a) for a in axles)
-    return .377+math.sqrt(max(0,.405**2-d*d)) if d<=.40501 else .185
+    return wheel_z+math.sqrt(max(0,.405**2-d*d)) if d<=.40501 else .185
 
   def side(x,z):
     return width(z)+.012*max(0,1-min(abs(x-a) for a in axles)/.58)*max(0,1-abs(z-.67)/.26)
@@ -325,7 +328,7 @@ def passenger(model):
     for x in axles:
       # Segmented wheel arches with a dark liner behind each tyre.
       def arc(radius,y,steps=36):
-        return [(x+radius*math.cos(i*math.pi/steps),s*y,.377+radius*math.sin(i*math.pi/steps)) for i in range(steps+1)]
+        return [(x+radius*math.cos(i*math.pi/steps),s*y,wheel_z+radius*math.sin(i*math.pi/steps)) for i in range(steps+1)]
       strip(arc(.405,.766),arc(.405,.957),DARK)
       strip(arc(.405,.957),arc(.456,.955),DARK)
       strip(arc(.456,.955),arc(.473,.934),BODY)
@@ -335,8 +338,9 @@ def passenger(model):
         return (x+radius*math.cos(angle),s*y,.377+radius*math.sin(angle))
       profile=[(0,.707),(.345,.707),(.377,.732),(.377,.909),(.364,.936),(.338,.942),(.26,.938),
                (.254,.944),(.242,.943),(.234,.914),(.083,.909),(.07,.949),(.048,.952),(0,.952)]
-      for j in range(48):
-        u,v=j*math.tau/48,(j+1)*math.tau/48
+      steps=48
+      for j in range(steps):
+        u,v=j*math.tau/steps,(j+1)*math.tau/steps
         for i,((r,h),(r2,h2)) in enumerate(zip(profile,profile[1:])):
           mat=TIRE if i<6 else (ALLOY,SILVER,DARK,DARK,DARK,ALLOY,DARK)[i-6]
           quad(wheel(r,h,u),wheel(r,h,v),wheel(r2,h2,v),wheel(r2,h2,u),mat)
@@ -394,15 +398,7 @@ def passenger(model):
   for s in (-1,1):
     def end(front,points,mat,d=.012):
       face(front,[(y*s,z) for y,z in points],mat,d)
-    if model=='sorento':
-      end(True,[(.525,.70),(.556,.696),(.68,1.004),(.653,1.007)],SILVER,.02)
-      end(True,[(.689,.695),(.827,.693),(.857,1.008),(.674,1.005)],DARK,.02)
-      end(True,[(.808,.702),(.845,.735),(.872,1.026),(.834,1.026)],LIGHT,.029)
-      end(True,[(.399,1.004),(.845,.99),(.87,1.025),(.434,1.016)],LIGHT,.03)
-      for i in range(4):
-        z=.736+i*.064
-        rect(True,.724*s,.78*s,z,z+.04,LIGHT,.034)
-    elif model in ('palisade','mufasa'):
+    if model in ('palisade','mufasa'):
       rect(True,.646*s,.862*s,.65,1.032,DARK,.026)
       for k in range(5):
         rect(True,.678*s,.837*s,.68+.069*k,.728+.069*k,LIGHT,.037)
@@ -430,16 +426,7 @@ def passenger(model):
       box(-1.51,.95*s,.947,1.04,.012,.022,DARK)
     rect(True,.78*s,.832*s,.345,.575,DARK,.026)
     end(True,[(.55,.265),(.809,.269),(.706,.377),(.559,.366)],SILVER,.027)
-    if model=='sorento':
-      # Paired vertical red graphics with a dedicated outer indicator and high stop.
-      end(False,[(.602,.746),(.837,.727),(.869,1.012),(.582,1.016)],DARK,.017)
-      end(False,[(.598,.968),(.841,.985),(.857,1.024),(.585,1.005)],TAIL,.032)
-      for y in (.612,.779):
-        end(False,[(y+.014,.76),(y+.061,.747),(y+.059,.993),(y,.996)],TAIL,.034)
-        end(False,[(y+.059,.757),(y+.069,.758),(y+.065,.984),(y+.053,.984)],GLASS,.037)
-      end(False,[(.701,.786),(.748,.78),(.747,.953),(.695,.975)],LIGHT,.031)
-      quad((-2.281,.873*s,1.026),(-2.022,.927*s,1.016),(-2.206,.944*s,.949),(-2.249,.913*s,.758),TAIL)
-    elif model=='santafe':
+    if model=='santafe':
       rect(False,.365*s,.825*s,.494,.656,DARK,.028)
       for y in (.415,.73):
         rect(False,s*y,s*(y+.05),.51,.644,TAIL,.04)
@@ -478,7 +465,7 @@ def passenger(model):
     end(False,[(.305,.249),(.622,.251),(.694,.326),(.35,.315)],DARK,.043)
     end(False,[(.383,.263),(.586,.263),(.619,.297),(.383,.297)],GLASS,.046)
     end(False,[(.585,.608),(.599,.612),(.636,.742),(.625,.748)],DARK,.016)
-  if model in ('sorento','picanto','stonic'):
+  if model in ('picanto','stonic'):
     # Small reflective strokes on the centre of the hatch.
     for y0,z0,y1,z1 in [(-.099,0,-.099,.042),(-.099,0,-.032,.042),(-.032,.042,-.032,0),
                         (-.032,0,.032,.042),(.019,0,.091,.042),(.091,.042,.091,0)]:
@@ -606,7 +593,18 @@ def illustrative(model):
 if __name__ == '__main__':
   OUTPUT.mkdir(parents=True, exist_ok=True)
   import json
+  import hashlib
+  imported = json.loads((CARROT / "web/src/features/cockpit/sorento_parts.json").read_text())
   for car in json.loads((OUTPUT/'catalog.json').read_text(encoding='utf8')):
+    if car in imported:
+      # The source downloads remain outside git. Only the explicit importer
+      # regenerates these meshes, together with their articulation ranges.
+      data = (OUTPUT / f'{car}.bin').read_bytes()
+      info = imported[car]
+      if len(data) != sum(info['triangles'])*30 or hashlib.sha256(data).hexdigest() != info['sha256']:
+        raise ValueError(f'{car} does not match its rig')
+      print(car, len(data)//30, 'imported triangles')
+      continue
     data = illustrative(car) if car in PROFILES or car in ('porter2','qt500','k2500') else cluster(car)
     if not data or len(data)>600000 or len(data)%30:
       raise ValueError(car)

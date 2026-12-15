@@ -70,6 +70,8 @@ class SunnyModelState:
   sender = None
   clock = staticmethod(time.monotonic)
   signal_shadow = None
+  sampled_camera = False
+  waiting_for_tw_projection = False
   held_output = False
   vision_input_names = ('img', 'big_img')
 
@@ -78,6 +80,10 @@ class SunnyModelState:
     self.usbgpu = entry['big']
     # The selector remembers the chosen label. The worker and modelV2 report the model actually loaded.
     self.key = entry.get('source_key', key)
+    self.sampled_camera = 'camera_view' in entry
+    self.waiting_for_tw_projection = self.sampled_camera
+    self.speed_width = entry.get('speed_width', 0)
+    self.projection_start = None
     self.process = self.shared = self.connection = None
     self.stride, y_height, _, self.size = get_nv12_info(width, height)
     self.dims, self.uv_offset = (width, height), self.stride * y_height
@@ -133,6 +139,9 @@ class SunnyModelState:
   def reset(self):
     self.connection.send('reset')
     self.receive(2)
+    if self.sampled_camera:
+      self.waiting_for_tw_projection = True
+      self.projection_start = None
 
   def stage(self, bufs):
     count = getattr(self, 'copy_size', self.size)
@@ -145,15 +154,42 @@ class SunnyModelState:
 
   def run(self, bufs, transforms, inputs, prepare_only):
     try:
-      deadline = self.clock() + EXTERNAL_TIMEOUT if self.usbgpu else None
-      self.stage(bufs)
-      if self.sender is None:
-        self.connection.send((transforms, inputs))
-      else:
-        self.sender.requests.put_nowait((transforms, inputs))
-      result = self.receive(INFERENCE_TIMEOUT if deadline is None else max(0., deadline - self.clock()))
-      if deadline is not None and self.clock() > deadline:
-        raise TimeoutError('sunnypilot model response timed out')
+      if self.waiting_for_tw_projection:
+        # modeld initializes both transforms to zero before the first calibration message.
+        if not all(np.any(transforms[k]) for k in self.vision_input_names):
+          if self.projection_start is None:
+            self.projection_start = time.monotonic()
+          if time.monotonic() - self.projection_start >= 2.:
+            raise TimeoutError('Full View TW missing camera calibration')
+          return None
+        self.waiting_for_tw_projection = False
+      if self.drain_deadline is not None:
+        if time.monotonic() >= self.drain_deadline:
+          raise TimeoutError('sunnypilot eGPU startup inference timed out')
+        try:
+          self.receive(0)  # Propagate worker errors; discard the old frame's prediction.
+        except TimeoutError:
+          return None  # The worker still owns both shared camera buffers.
+        self.drain_deadline = None
+        prepare_only = True  # Advance history on the current cameras before publishing.
+      for i, key in enumerate(self.vision_input_names):
+        buf = bufs[key]
+        if (buf.width, buf.height) != self.dims or buf.stride != self.stride or buf.uv_offset != self.uv_offset:
+          raise ValueError('Unexpected NV12 camera layout')
+        data = np.frombuffer(buf.data, np.uint8, count=self.size)
+        np.frombuffer(self.shared, np.uint8, self.size, i * self.size)[:] = data
+      self.connection.send((transforms, inputs))
+      try:
+        result = self.receive(INFERENCE_TIMEOUT)
+      except TimeoutError:
+        if not self.startup_grace_available:
+          raise
+        self.startup_grace_available = False
+        self.drain_deadline = time.monotonic() + STARTUP_DRAIN_TIMEOUT
+        log_event('sunny_startup_frame_late', model=self.key)
+        return None
+      if not prepare_only:
+        self.startup_grace_available = False
       return None if prepare_only else result
     except BaseException:
       self.close()

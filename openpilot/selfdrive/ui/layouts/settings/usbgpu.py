@@ -17,7 +17,7 @@ class UsbGpuLayout(Widget):
     self._check_result = "not checked"
     self.choices = ModelChoices(ui_state.is_offroad, ui_state.params)
     model_items = [button_item(name, lambda b=big, k=key: self.choices.status(b, k),
-                               lambda b=big: tr("External") if b else tr("Internal"),
+                               lambda b=big, k=key: self.choices.category(b, k),
                                callback=lambda b=big, k=key: self._model_action(b, k),
                                enabled=lambda k=key: self.choices.can_choose(k))
                    for big, key, name in self.choices.items]
@@ -29,7 +29,11 @@ class UsbGpuLayout(Widget):
     search = button_item(lambda: tr("Search models"), lambda: self.choices.query or tr("All models"), callback=self._search)
     empty = text_item(lambda: tr("No matching models"), "")
     empty.set_visible(lambda: not self.choices.visible_models)
-    self._scroller = Scroller([downloads, group, search, empty, button_item(lambda: tr("Primary driving model after reboot"), self.choices.primary_text,
+    fidx = button_item(lambda: "Model FIDX", self.choices.fidx_label,
+                       lambda: "僅支援 FIDX 的模型於下次載入生效，ETCW 不適用。預設 3 秒。",
+                       callback=self.choices.next_fidx, enabled=self.choices._confirmed_offroad)
+    fidx.set_visible(lambda: self.choices.has_fidx and not self.choices.managing)
+    self._scroller = Scroller([downloads, group, search, empty, fidx, button_item(lambda: tr("Primary driving model after reboot"), self.choices.primary_text,
                   lambda: tr("Choose which selected driving model runs as primary."),
                   callback=self.choices.toggle_primary, enabled=ui_state.is_offroad), *model_items,
       text_item(lambda: tr("eGPU Status"), self._status),

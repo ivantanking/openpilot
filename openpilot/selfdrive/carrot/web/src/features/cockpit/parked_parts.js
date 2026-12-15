@@ -29,7 +29,33 @@ function split(poly,planes,rest){
 }
 const box=(x,X,y,Y,z,Z)=>[[1,0,0,X],[-1,0,0,-x],[0,1,0,Y],[0,-1,0,-y],[0,0,1,Z],[0,0,-1,-z]];
 
+// The two imports retain the source panels as consecutive triangle ranges.
+// Their joint attribute is already on the GPU, including glass, mirrors and
+// trim. Pivot positions below are in metres in the mirrored scene basis.
+function importedSorento(geometry,pe){
+  const matrices=Array.from({length:8},()=>new T.Matrix4());
+  const back=new T.Matrix4();
+  function pivot(i,x,y,z,axis,angle){
+    const matrix=matrices[i];
+    if(!angle){matrix.identity();return;}
+    if(axis==='z')matrix.makeRotationZ(angle);else matrix.makeRotationY(angle);
+    matrix.setPosition(x,y,z).multiply(back.makeTranslation(-x,-y,-z));
+  }
+  function update({driver=0,door=0,frunk=0,trunk=0,charge=0}){
+    pivot(1,.925,-.887,0,'z',1.23*driver);
+    pivot(2,.925,.887,0,'z',-1.12*door);
+    pivot(3,-.113,-.902,0,'z',.96*door);
+    pivot(4,-.113,.902,0,'z',-.96*door);
+    pivot(5,1.17,0,1.132,'y',-1.01*frunk);
+    pivot(6,-1.825,0,1.577,'y',1.64*trunk);
+    const side=pe?-1:1;
+    pivot(7,-1.382,side*.925,1.01,'z',-side*1.29*charge);
+  }
+  return {geometry,matrices,update,shellCount:geometry.attributes.position.count};
+}
+
 export function buildParkedParts(source,id){
+  if(id==='sorento'||id==='sorento2022')return importedSorento(source,id==='sorento');
   const {position,normal,slot}=source.attributes;
   source.computeBoundingBox();
   const {min,max}=source.boundingBox;
@@ -141,7 +167,8 @@ export function buildParkedParts(source,id){
   }
   function update({door=0,frunk=0,trunk=0,charge=0}){
     for(const s of [-1,1]){
-      hinge(s<0?1:2,front,s*.94,0,'z',-s*1.11*door);
+      const swing=1.11*door;
+      hinge(s<0?1:2,front,s*.94,0,'z',-s*swing);
       const i=s<0?3:4;
       if(sliding)matrices[i].makeTranslation(-L*.36*door,s*.15*Math.min(1,4*door),0);
       else hinge(i,post,s*.94,0,'z',-s*.95*door);
