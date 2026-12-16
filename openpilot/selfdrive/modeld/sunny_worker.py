@@ -6,7 +6,7 @@ import sys
 import threading
 import time
 
-from openpilot.common import sunny_models as library
+from openpilot.common import sunny_models as library, openpilot10_models as op10
 
 
 def watch_parent(pid):
@@ -15,7 +15,10 @@ def watch_parent(pid):
   os._exit(1)
 
 
-def load_engine(key, w, h, validate_device=None):
+def load_engine(key, w, h, validate_device=None, *, shared=None):
+  if key in op10.MODELS:
+    from openpilot.selfdrive.modeld.openpilot10 import load
+    return load(key, w, h, validate_device, shared)
   entry = library.catalog()[key]
   model = library.model_file(key)
   big = entry['big']
@@ -72,13 +75,40 @@ def camera_bytes(adapter, allocation):
   return size
 
 
+def watch_parked_test(key, args):
+  if key != op10.SPRINGBOK or args != ['--parked-test']:
+    raise ValueError('Invalid parked model request')
+  from openpilot.common.params import Params
+  from openpilot.selfdrive.alpamayo.carrot import strictly_parked
+  params = Params()
+  if not strictly_parked(params, 'powered_park', wait=True):
+    raise RuntimeError('Powered Park observer required')
+
+  def watch():
+    try:
+      while strictly_parked(params, 'powered_park'):
+        time.sleep(.04)
+    finally:
+      os._exit(79)
+
+  threading.Thread(target=watch, daemon=True).start()
+
+
 def main():
-  key, w, h, socket_fd, file_fd, parent = sys.argv[1:]
+  key, w, h, socket_fd, file_fd, parent, *args = sys.argv[1:]
   threading.Thread(target=watch_parent, args=(int(parent),), daemon=True).start()
   conn = Connection(int(socket_fd))
   try:
     import numpy as np
-    engine = load_engine(key, int(w), int(h))
+    shared = mmap.mmap(int(file_fd), 0)
+    if args:
+      watch_parked_test(key, args)
+    if key in op10.MODELS:
+      engine = load_engine(key, int(w), int(h), shared=shared)
+      if args:
+        print('Springbok', engine.guard.link_mbps, engine.guard.last, flush=True)
+    else:
+      engine = load_engine(key, int(w), int(h))
     from tinygrad import Device
     from openpilot.selfdrive.modeld.gpu_workload import GpuWorkload
     workload = GpuWorkload(Device["AMD"], key) if engine.chestnut else None
@@ -86,10 +116,9 @@ def main():
     if 'fidx' in adapter.numpy_inputs:
       from openpilot.common.params import Params
       engine.fidx = library.model_fidx(Params())
-    shared = mmap.mmap(int(file_fd), 0)
-    size = len(shared) // 2
-    count = camera_bytes(adapter, size)
-    frames = {name: np.frombuffer(shared, np.uint8, count, i * size)
+    offset = op10.HOST_HEADER if key in op10.MODELS else 0
+    size = (len(shared) - offset) // 2
+    frames = {name: np.frombuffer(shared, np.uint8, size, offset + i * size)
               for i, name in enumerate((adapter._road_key, adapter._wide_key))}
     # Exercise the selected model's actual output contract before declaring it loadable.
     dummy = {'desire_pulse': np.zeros(8), 'lateral_control_params': np.zeros(2),
@@ -129,7 +158,13 @@ def main():
           engine.power_guard.check()
         if engine.chestnut and Device['AMD'].error_state.host.view(fmt='q')[0]:
           raise RuntimeError('AMD runtime error')
-        conn.send((True, (cmd[1], output) if paired else output))
+        conn.send((True, output))
+        if key == op10.SPRINGBOK:
+          # Refresh SMU/PPT a frame early in the idle interval. Synchronous
+          # checks before and after each graph remain mandatory if overdue.
+          if time.monotonic() + .080 >= engine.guard.check_at:
+            engine.guard.check_at = None
+            engine.guard.check()
         if workload:
           finished = time.monotonic()
           workload.completed(started, finished)
@@ -144,6 +179,10 @@ def main():
     conn.send((False, str(exc)))
   finally:
     conn.close()
+    if key == op10.SPRINGBOK:
+      # Stop native sampling together with the owner, before Python destructors
+      # can tear down the shared libusb handle.
+      os._exit(0)
 
 
 if __name__ == '__main__':

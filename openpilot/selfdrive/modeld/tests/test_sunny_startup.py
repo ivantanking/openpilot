@@ -168,34 +168,20 @@ def test_internal_model_never_uses_startup_grace(pair):
   assert model.connection is None
 
 
-def test_usb_dispatch_stall_cannot_hold_the_model_loop(pair):
-  model, _, frame = pair
-  entered, release = threading.Event(), threading.Event()
-  def blocked_send(request):
-    entered.set()
-    release.wait(2)
-  # Model a peer that stops reading mid-request. Keep the real response
-  # reader and IPC close path. Dispatch must not require the peer to drain.
-  model.connection = SimpleNamespace(send=blocked_send, close=model.connection.close)
-  sender = model.sender = runner.Sender(model)
-  try:
-    with pytest.raises(TimeoutError):
+@pytest.mark.parametrize('elapsed,late', [(.034, False), (.036, True)])
+def test_springbok_budget_includes_ipc_and_first_frame(pair, monkeypatch, elapsed, late):
+  model, peer, frame = pair
+  model.springbok, model.startup_grace_available = True, False
+  now = iter([1., 1.005, 1.+elapsed])
+  monkeypatch.setattr(runner, 'time', SimpleNamespace(monotonic=lambda: next(now)))
+
+  def result(timeout):
+    assert timeout == pytest.approx(.030)
+    return 'fresh'
+  model.receive = result
+  if late:
+    with pytest.raises(TimeoutError, match='35 ms'):
       frame(1)
-    assert entered.is_set() and sender.worker.is_alive() and model.sender is None
-    assert model.connection is model.shared is None
-  finally:
-    release.set()
-    sender.worker.join(2)
-  assert not sender.worker.is_alive()
-
-
-def test_usb_dispatch_failure_is_delivered_to_waiting_runner(pair):
-  model, _, frame = pair
-  def disconnected(request):
-    raise BrokenPipeError
-  model.connection = SimpleNamespace(send=disconnected, close=model.connection.close)
-  sender = model.sender = runner.Sender(model)
-  with pytest.raises(RuntimeError, match='dispatch failed'):
-    frame(1)
-  sender.worker.join(2)
-  assert not sender.worker.is_alive() and model.sender is None
+    assert model.shared is None and model.drain_deadline is None
+  else:
+    assert frame(1) == 'fresh'

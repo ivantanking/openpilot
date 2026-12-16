@@ -13,7 +13,8 @@ import time
 
 import numpy as np
 
-from openpilot.common import sunny_models as catalog
+from openpilot.common import sunny_models as catalog, openpilot10_models as op10
+from openpilot.selfdrive.modeld.egpu_events import log_event
 from openpilot.system.camerad.cameras.nv12_info import get_nv12_info
 
 INFERENCE_TIMEOUT = .15  # unchanged for the local QCOM process
@@ -67,25 +68,34 @@ class Sender:
 
 
 class SunnyModelState:
-  sender = None
-  clock = staticmethod(time.monotonic)
+  frame_offset = 0
+  springbok = False
   signal_shadow = None
   sampled_camera = False
   waiting_for_tw_projection = False
   held_output = False
   vision_input_names = ('img', 'big_img')
 
-  def __init__(self, width, height, key, *, export_images=False, share_from=None):
+  def __init__(self, width, height, key, *, parked_test=False):
     entry = catalog.catalog()[key]
     self.usbgpu = entry['big']
+    self.springbok = key == op10.SPRINGBOK
+    if parked_test and not self.springbok:
+      raise ValueError('Powered Park test only supported for Springbok')
+    parked_args = ['--parked-test'] if parked_test else []
+    self.startup_grace_available = self.usbgpu and not self.springbok
+    self.drain_deadline = None
     # The selector remembers the chosen label. The worker and modelV2 report the model actually loaded.
     self.key = entry.get('source_key', key)
     self.sampled_camera = 'camera_view' in entry
-    self.waiting_for_tw_projection = self.sampled_camera
+    self.waiting_for_tw_projection = self.sampled_camera or key in op10.MODELS
     self.speed_width = entry.get('speed_width', 0)
     self.projection_start = None
     self.process = self.shared = self.connection = None
-    self.stride, y_height, _, self.size = get_nv12_info(width, height)
+    self.stride, y_height, uv_height, self.size = get_nv12_info(width, height)
+    if key in op10.MODELS:
+      self.frame_offset = op10.HOST_HEADER
+      self.size = self.stride * (y_height + uv_height)
     self.dims, self.uv_offset = (width, height), self.stride * y_height
     self.image_file = None
     self.image_owner = share_from
@@ -93,18 +103,15 @@ class SunnyModelState:
                                    self.dims != share_from.dims or self.size != share_from.size):
       raise ValueError('invalid shared camera source')
     try:
-      if export_images:
-        self.image_file = tempfile.TemporaryFile()
-      images = self.image_file if share_from is None else share_from.image_file
-      with nullcontext(images) if images is not None else tempfile.TemporaryFile() as f:
-        if share_from is None:
-          f.truncate(self.size * 2)
-        self.shared = mmap.mmap(f.fileno(), self.size * 2)
+      with tempfile.TemporaryFile() as f:
+        length = self.frame_offset + self.size * 2
+        f.truncate(length)
+        self.shared = mmap.mmap(f.fileno(), length)
         a, b = socket.socketpair()
         with a, b:
           self.connection = Connection(a.detach())
           self.process = subprocess.Popen([sys.executable, '-m', 'openpilot.selfdrive.modeld.sunny_worker', self.key,
-                                           str(width), str(height), str(b.fileno()), str(f.fileno()), str(os.getpid())],
+                                           str(width), str(height), str(b.fileno()), str(f.fileno()), str(os.getpid()), *parked_args],
                                           pass_fds=(b.fileno(), f.fileno()))
         self.responses = queue.SimpleQueue()
         threading.Thread(target=read_responses, args=(self.connection, self.responses, export_images), daemon=True).start()
@@ -139,28 +146,20 @@ class SunnyModelState:
   def reset(self):
     self.connection.send('reset')
     self.receive(2)
-    if self.sampled_camera:
+    if self.sampled_camera or self.frame_offset:
       self.waiting_for_tw_projection = True
       self.projection_start = None
 
-  def stage(self, bufs):
-    count = getattr(self, 'copy_size', self.size)
-    for i, key in enumerate(self.vision_input_names):
-      buf = bufs[key]
-      if (buf.width, buf.height) != self.dims or buf.stride != self.stride or buf.uv_offset != self.uv_offset:
-        raise ValueError('Unexpected NV12 camera layout')
-      data = np.frombuffer(buf.data, np.uint8, count=self.size)
-      np.frombuffer(self.shared, np.uint8, count, i * self.size)[:] = data[:count]
-
   def run(self, bufs, transforms, inputs, prepare_only):
     try:
+      started = time.monotonic() if self.springbok else None
       if self.waiting_for_tw_projection:
         # modeld initializes both transforms to zero before the first calibration message.
         if not all(np.any(transforms[k]) for k in self.vision_input_names):
           if self.projection_start is None:
             self.projection_start = time.monotonic()
           if time.monotonic() - self.projection_start >= 2.:
-            raise TimeoutError('Full View TW missing camera calibration')
+            raise TimeoutError('Selected model missing camera calibration')
           return None
         self.waiting_for_tw_projection = False
       if self.drain_deadline is not None:
@@ -177,10 +176,16 @@ class SunnyModelState:
         if (buf.width, buf.height) != self.dims or buf.stride != self.stride or buf.uv_offset != self.uv_offset:
           raise ValueError('Unexpected NV12 camera layout')
         data = np.frombuffer(buf.data, np.uint8, count=self.size)
-        np.frombuffer(self.shared, np.uint8, self.size, i * self.size)[:] = data
+        np.frombuffer(self.shared, np.uint8, self.size, self.frame_offset + i * self.size)[:] = data
       self.connection.send((transforms, inputs))
       try:
-        result = self.receive(INFERENCE_TIMEOUT)
+        if started is None:
+          result = self.receive(INFERENCE_TIMEOUT)
+        else:
+          deadline = started + .035
+          result = self.receive(max(0., deadline - time.monotonic()))
+          if time.monotonic() > deadline:
+            raise TimeoutError('Springbok frame exceeded 35 ms')
       except TimeoutError:
         if not self.startup_grace_available:
           raise
