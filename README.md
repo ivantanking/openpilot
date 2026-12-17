@@ -1,1 +1,1 @@
-# ivantanking/openpilot (my-carrot) - Last Sync: 2026-12-18 00:17:25 (UTC+8) | Upstream: 7a43e73eb
+# ivantanking/openpilot (my-carrot) - Last Sync: 2026-12-18 05:47:01 (UTC+8) | Upstream: b54f9752f
