@@ -5,11 +5,28 @@ from collections import deque
 from pathlib import Path
 import time
 
-from openpilot.selfdrive.ui.onroad.scene_approach import Expansion, candidates
+from openpilot.selfdrive.ui.onroad.scene_approach import Expansion, KINDS, candidates
 
 PACKET = Path('/dev/shm/carrot-yolo-preview.json')
 LABELS = ('person', 'motorcycle', 'bicycle')
 TTL = .65
+MAX_PACKET_BYTES = 8192
+LIVE_KINDS = (*KINDS, 'traffic light')
+
+
+def live_boxes(boxes):
+  """Source-image edges in ten-thousandths, independent of ground contact or expansion."""
+  rows = []
+  for kind, box in boxes:
+    if kind not in LIVE_KINDS or len(box) != 4 or not all(map(math.isfinite, box)):
+      continue
+    x, y, w, h = map(float, box)
+    left, top, right, bottom = (round(min(1., max(0., v)) * 10000) for v in (x, y, x+w, y+h))
+    if left < right and top < bottom:
+      rows.append([kind, left, top, right, bottom])
+    if len(rows) == 24:
+      break
+  return rows
 
 
 def external(model):
@@ -58,11 +75,31 @@ def project_observations(items, lens, calibration, geometry):
 def read_preview(now, boot):
   try:
     with PACKET.open('rb') as src:
-      row = json.loads(src.read(4096))
+      row = json.loads(src.read(MAX_PACKET_BYTES))
     if (row['lens'] in ('road', 'wide') and 0 <= now-row['stamp'] < TTL and 0 <= boot-row['eof']*1e-9 < TTL
         and isinstance(row['labels'], list)):
       return tuple(k for k in LABELS if k in row['labels'])
   except (OSError, ValueError, KeyError, TypeError):
+    pass
+  return None
+
+
+def yolo_signal(now, boot):
+  """Presence and housing orientation only. A 2-D box supplies neither depth nor colour."""
+  try:
+    with PACKET.open('rb') as src:
+      row = json.loads(src.read(MAX_PACKET_BYTES))
+    age, exposure = now-row['stamp'], boot-row['eof']*1e-9
+    if row['lens'] not in ('road', 'wide') or not (0 <= age < TTL and 0 <= exposure < TTL):
+      return None
+    width, height = row['imageSize']
+    if not (0 < width <= 8192 and 0 < height <= 8192):
+      return None
+    boxes = row['imageBoxes'] if row['lens'] == 'road' else row.get('wideSignals', [])
+    for kind, lft, top, right, bottom in boxes[:24]:
+      if kind == 'traffic light' and 0 <= lft < right <= 10000 and 0 <= top < bottom <= 10000:
+        return (right-lft)*width > (bottom-top)*height, TTL-max(age, exposure)
+  except (OSError, ValueError, KeyError, TypeError, OverflowError):
     pass
   return None
 
@@ -106,8 +143,11 @@ class Preview:
     labels = [kind for kind in LABELS if any(name == kind and all(math.isfinite(v) for v in box) for name, box in boxes)]
     items = candidates(boxes)
     points = project_observations(items, lens, calibration, geometry)
-    return dict(candidates=items, points=points, lens=lens, frame=frame_id, stamp=stamp, eof=eof, calibration=calibration, labels=labels,
-                inference_ms=round((time.monotonic()-start)*1000, 2))
+    visible = live_boxes(boxes)
+    return {'wideSignals': [b for b in visible if b[0] == 'traffic light'] if lens == 'wide' else [],
+            'imageBoxes': visible if lens == 'road' else [], 'imageSize': [image.shape[1], image.shape[0]],
+            'candidates': items, 'points': points, 'lens': lens, 'frame': frame_id, 'stamp': stamp, 'eof': eof,
+            'calibration': calibration, 'labels': labels, 'inference_ms': round((time.monotonic()-start)*1000, 2)}
 
   def tick(self, sm, frame=None):
     if self.disabled:

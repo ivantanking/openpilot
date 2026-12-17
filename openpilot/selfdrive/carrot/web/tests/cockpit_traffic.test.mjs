@@ -102,7 +102,7 @@ test('C4 observations replace colocated camera and measured radar once, independ
   assert.equal(cockpitTraffic(null,radar,stamps,25,[],null,[],[]).filter(t=>t.kind==='unknown').length,3);
 });
 
-test('Kia canvas draws motorcycle wheels, pedestrian body and one neutral marker', async () => {
+test('Kia canvas draws motorcycle wheels, pedestrian body and a generic vehicle for radar', async () => {
   const {drawKiaCluster}=await import('../src/features/cockpit/kia_cluster.js');
   const fills=[];
   const ctx=new Proxy({fill(){fills.push(this.fillStyle);}}, {get:(obj,key)=>obj[key]??(()=>{})});
@@ -112,7 +112,33 @@ test('Kia canvas draws motorcycle wheels, pedestrian body and one neutral marker
   drawKiaCluster(canvas,cars,null,null,null,{},false);
   assert.ok(fills.includes('#76899b'));
   assert.ok(fills.includes('#344454'));
-  assert.equal(fills.filter(color=>color==='#eef3f5').length,1);
+  assert.ok(!fills.includes('#eef3f5'));
+  const withRadar=fills.length;
+  fills.length=0;
+  drawKiaCluster(canvas,cars.filter(t=>!t.nativeVehicleMarker),null,null,null,{},false);
+  assert.ok(withRadar-fills.length>20);  // the vehicle mesh, not a three-face marker
+});
+
+
+test('device-only home preview and live scene share calibrated rows until exposure expiry', async () => {
+  const {createDrivingIntent}=await import('../src/features/cockpit/driving_intent.js');
+  let now=10;
+  const sceneObjects=[['car',15,1,.5],['motorcycle',10,-1,null],['person',10,-1,null]];
+  const feed=createDrivingIntent(async url=>{
+    assert.equal(url,'/api/planner/status?display=1');
+    return {ok:true,json:async()=>({sceneObjects,sceneTtlMs:180})};
+  },()=>now);
+  feed.update(true);
+  await new Promise(resolve=>setImmediate(resolve));
+  function targets(local){
+    return sceneTargets({tracks:cockpitTraffic(null,null,{},now,local,null,[],feed.read().sceneObjects)});
+  }
+  const home=targets([]);
+  assert.deepEqual(home.map(t=>t.kind).sort(),['car','motorcycle','person']);
+  const live=targets([{id:'local',kind:'motorcycle',state:'confirmed',x:8.48,y:-1}]);
+  assert.deepEqual(live.map(t=>[t.kind,t.x,t.y]),home.map(t=>[t.kind,t.x,t.y]));
+  now+=180;
+  assert.deepEqual(targets([]),[]);
 });
 
 

@@ -3,12 +3,13 @@ import {ANIMALS} from './object_classes.js';
 // Original closed sedan mesh. Dimensions and styling are illustrative, never inferred.
 export function drawVehicleMesh(ctx,project,{view=project.view||[-8,0,6],ego=true,body=null,lamps={},outline=null}={}){
   const faces=[];
+  const facelift=ego&&body?.id==='sorento';
   const paint=ego&&/^#[0-9a-f]{6}$/i.test(body?.paint||'')?body.paint:null;
   const coatings=new Set(['#a7b2be','#b9c4ce','#cbd4dc','#d3dce4','#dce3ea','#c8d2dc','#aebbc8','#9baab9','#c7d2de','#d9e1e9','#eaf0f5','#f1f5f9','#f6f8fb','#e5ebf1','#cfdae4','#bdcad7','#dce4ec','#edf2f7','#e1e6ec','#c5d1dd','#e4ebf2','#c4ced9','#b5c0cb']);
   const tint=color=>!paint?color:'#'+[1,3,5].map(i=>Math.round(parseInt(paint.slice(i,i+2),16)*(.65+.35*parseInt(color.slice(i,i+2),16)/255)).toString(16).padStart(2,'0')).join('');
   const scale=body?.scale||[1,1,1],roofShape=body?.roof||[-.65,.65,1.42];
   const transform=p=>p.map((v,i)=>v*scale[i]);
-  const face=(points,color)=>{points=points.map(transform);const coated=!!paint&&coatings.has(color);faces.push({points,color:coated?tint(color):color,coated,depth:points.reduce((sum,p)=>sum+p.reduce((n,v,i)=>n+v*view[i],0),0)/points.length});};
+  const face=(points,color,depth)=>{points=points.map(transform);const coated=!!paint&&coatings.has(color);faces.push({points,color:coated?tint(color):color,coated,depth:depth??points.reduce((sum,p)=>sum+p.reduce((n,v,i)=>n+v*view[i],0),0)/points.length});};
   const ring=(z,length,width)=>[[-length,-width,z],[length,-width,z],[length,width,z],[-length,width,z]];
   const roundedRing=(z,length,width,cut)=>[[-length,-width+cut,z],[-length+cut,-width,z],[length-cut,-width,z],[length,-width+cut,z],[length,width-cut,z],[length-cut,width,z],[-length+cut,width,z],[-length,width-cut,z]];
   const lower=roundedRing(.26,2.10,.84,.22),shoulder=roundedRing(.61,2.18,.94,.22),belt=roundedRing(.82,2.04,.90,.24),style=body?.style||'sedan';
@@ -83,6 +84,23 @@ export function drawVehicleMesh(ctx,project,{view=project.view||[-8,0,6],ego=tru
     for(const x of [-1.4,1.35]){
       face(Array.from({length:20},(_,i)=>{const a=i*Math.PI/10;return[x+Math.cos(a)*.36,side*.96,.36+Math.sin(a)*.36];}),'#252d36');
       for(let i=0;i<20;i++){const a=i*Math.PI/10,b=(i+1)*Math.PI/10;face([[x+Math.cos(a)*.36,side*.86,.36+Math.sin(a)*.36],[x+Math.cos(b)*.36,side*.86,.36+Math.sin(b)*.36],[x+Math.cos(b)*.36,side*.96,.36+Math.sin(b)*.36],[x+Math.cos(a)*.36,side*.96,.36+Math.sin(a)*.36]],'#252d36');}
+      if(facelift){
+        // Keep the low-detail Canvas fallback recognizable while the mesh loads.
+        const point=(a,r,y)=>[x+Math.cos(a)*r,side*y,.36+Math.sin(a)*r];
+        const disc=(r,y,color)=>face(Array.from({length:32},(_,i)=>point(i*Math.PI/16,r,y)),color);
+        disc(.28,.97,'#08090b');
+        disc(.27,.972,'#0e1014');
+        const depth=faces.at(-1).depth;
+        for(let i=0;i<10;i++)for(const d of [-1,1]){
+          const a=i*Math.PI/5;
+          const blade=(r,s,y,color)=>face([point(a+d*.06,r,y),point(a+d*.13,r,y),
+            point(a+d*.13,s,y),point(a+d*.06,s,y)],color,depth);
+          blade(.065,.19,.974,'#34353a');
+          blade(.19,.272,.974,'#d9dbe0');
+        }
+        disc(.068,.976,'#303237');
+        continue;
+      }
       face(Array.from({length:16},(_,i)=>{const a=i*Math.PI/8;return[x+Math.cos(a)*.22,side*.97,.36+Math.sin(a)*.22];}),'#9aa7b5');
       for(let spoke=0;spoke<5;spoke++){const a=spoke*Math.PI*.4;face([[x,side*.975,.36],[x+Math.cos(a)*.21,side*.975,.36+Math.sin(a)*.21],[x+Math.cos(a+.22)*.21,side*.975,.36+Math.sin(a+.22)*.21]],'#dce3eb');}
     }
@@ -99,10 +117,11 @@ export function drawVehicleMesh(ctx,project,{view=project.view||[-8,0,6],ego=tru
     for(let i=0;i<16;i++){const y=-.84+i*.105,z=.69+.12*(1-(y/.9)**2);tail(y,y+.105,z,z+.045,red);}tail(-.9,-.7,.62,.76,red);tail(.7,.9,.62,.76,red);
   }else if(facelift){
     for(const side of [-1,1]){
-      const outline=lamps.tail?'#ff3323':'#73121a';
+      const outline=brake?'#ff343d':lamps.tail?'#c4171e':'#73121a';
       tail(side*.63,side*.86,.79,.82,outline);
       tail(side*.83,side*.86,.48,.79,outline);
-      tail(side*.74,side*.82,.49,.78,brake?'#ff343d':'#471519');
+      tail(side*.74,side*.86,.48,.51,outline);
+      tail(side*.74,side*.82,.51,.78,brake?'#90151b':'#471519');
       tail(side*.63,side*.70,.48,.74,(side<0?lamps.left:lamps.right)?'#ffb126':'#34131a');
     }
   }else if(['sorento','carnival','ev9','ev3','ev5','palisade','staria'].includes(style)){
@@ -155,7 +174,6 @@ export function drawDetectedMesh(ctx,project,object){
     poly([[cx-l,cy-w,z+h],[cx+l,cy-w,z+h],[cx+l,cy+w,z+h],[cx-l,cy+w,z+h]],'#c4cdd5');
   };
   const disc=(cx,z,r,color)=>{const center=p(cx,0,z),edge=p(cx,0,z+r);if(!center||!edge)return;ctx.beginPath();ctx.arc(center[0],center[1],Math.max(1,Math.hypot(center[0]-edge[0],center[1]-edge[1])),0,Math.PI*2);ctx.fillStyle=color;ctx.fill();};
-  if(kind==='unknown' && object.nativeVehicleMarker){box(0,0,0,1.1,.675,.96,'#a7b6c4');return;}
   if(kind==='barrier'){box(0,0,.03,.9,.22,.8,'#ce785a');return;}
   if(kind==='drum'){
     for(let i=0;i<12;i++){
@@ -172,7 +190,7 @@ export function drawDetectedMesh(ctx,project,object){
     poly([[-.23,.23,.06],[-.23,-.23,.06],[0,0,.8]],'#f0a365');
     poly([[-.15,.15,.32],[-.15,-.15,.32],[-.1,-.1,.48],[-.1,.1,.48]],'#f6f6ef');return;
   }
-  if(kind==='car'){drawVehicleMesh(ctx,p,{ego:true,body:{paint:object.pathFocus?'#d6d3cb':'#c4c2be'}});return;}
+  if(kind==='car'||kind==='van'||(kind==='unknown'&&object.nativeVehicleMarker)){drawVehicleMesh(ctx,p,{ego:true,body:{paint:object.pathFocus?'#d6d3cb':'#c4c2be'}});return;}
   if(ANIMALS.includes(kind)){
     const scale=({cat:.45,dog:.65,horse:1.2,sheep:.8,cow:1.2,elephant:2.3,bear:1.1,zebra:1.2,giraffe:1.5})[kind];
     const color=kind==='zebra'?'#b6c1cb':kind==='bear'?'#697c8d':'#93a7b8';

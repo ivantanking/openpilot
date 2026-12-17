@@ -1,3 +1,4 @@
+import { drawGravelRibbon } from "./gravel_ribbon.js";
 import { drawRainbowRibbon } from "./rainbow_ribbon.js";
 /* ============================================================================
  * CARROT VISION GRAPHICS - DO NOT CHANGE CASUALLY
@@ -130,9 +131,10 @@ export function createRoadOverlayGeometryRenderer(options = {}) {
     });
   }
 
-  function drawPathRibbon(ribbon, style, canvasHeight) {
+  function drawPathRibbon(ribbon, style, canvasHeight, surface) {
     if (!ribbon.polygon.length) return;
-    if (globalThis.CarrotWebSettingsState?.vision_rainbow_lane === true && drawRainbowRibbon(geometry, ribbon, rgba)) {
+    if ((surface === "rainbow" && drawRainbowRibbon(geometry, ribbon, rgba)) ||
+        (surface === "gravel" && drawGravelRibbon(geometry, ribbon, rgba))) {
       if (style.emphasisStroke) geometry.drawPolygon(ribbon.polygon, 'rgba(0,0,0,0)', style.strokeColor, 2);
       return;
     }
@@ -234,8 +236,27 @@ export function createRoadOverlayGeometryRenderer(options = {}) {
     );
     if (ribbon.polygon.length < 3) return;
 
-    drawPathRibbon(ribbon, style, canvasHeight);
-    if (globalThis.CarrotWebSettingsState?.vision_rainbow_lane === true) return;
+    const surface = globalThis.CarrotCockpitLiveOptions?.path ??
+      (globalThis.CarrotWebSettingsState?.vision_rainbow_lane === true ? "rainbow" : "default");
+    drawPathRibbon(ribbon, style, canvasHeight, surface);
+    if (Number.isFinite(pathData.laneChangeFrame)) {
+      const {left, right} = ribbon;
+      const count = left.length - 1;
+      // Interpolate across the already clipped and smoothed screen-space edges.
+      function point(t, across) {
+        const index = Math.min(count - 1, Math.floor(t));
+        const at = (p, q) => ({x:p.x+(q.x-p.x)*(t-index), y:p.y+(q.y-p.y)*(t-index)});
+        const a = at(left[index],left[index+1]), b = at(right[index],right[index+1]);
+        return {x:a.x+(b.x-a.x)*across, y:a.y+(b.y-a.y)*across};
+      }
+      for (let i = 1 + pathData.laneChangeFrame%20/10; i <= count; i += 2) {
+        for (const side of [-.43,.43]) {
+          geometry.drawPolygon([point(i,.5),point(i-.55,.5+side),point(i-.88,.5+side),point(i-.33,.5)],
+            'rgba(220,245,255,0.60)', '', 0);
+        }
+      }
+    }
+    if (surface !== "default") return;
     if (style.mode === 0) return;
     if (style.mode >= 13 && style.mode <= 15) {
       drawSpecialPath(ribbon, style);

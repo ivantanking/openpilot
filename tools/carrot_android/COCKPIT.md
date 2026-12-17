@@ -1,8 +1,8 @@
-# Formosa 座艙 0.8.3 操作手冊
+# Formosa 座艙 0.8.4 操作手冊
 
-**[下載 Formosa 座艙 0.8.3 APK](https://github.com/TonyBinheWu/sunnypilot/releases/download/carrot-cockpit-tw-v0.8.3/CarrotCockpit-TW-0.8.3.apk)** · [SHA-256](https://github.com/TonyBinheWu/sunnypilot/releases/download/carrot-cockpit-tw-v0.8.3/SHA256SUMS.txt) · [GitHub 發行頁](https://github.com/TonyBinheWu/sunnypilot/releases/tag/carrot-cockpit-tw-v0.8.3)
+**[下載 Formosa 座艙 0.8.4 APK](https://github.com/TonyBinheWu/sunnypilot/releases/download/carrot-cockpit-tw-v0.8.4/CarrotCockpit-TW-0.8.4.apk)** · [SHA-256](https://github.com/TonyBinheWu/sunnypilot/releases/download/carrot-cockpit-tw-v0.8.4/SHA256SUMS.txt) · [GitHub 發行頁](https://github.com/TonyBinheWu/sunnypilot/releases/tag/carrot-cockpit-tw-v0.8.4)
 
-**0.8.3 更新**　座艙預載 2025 小改款 Sorento，原本選擇 Sorento 的使用者會自動套用，也可另選 2022 PHEV 海外版。搭配車機介面 21，2025 車型會分別顯示外側煞車燈、中央高位煞車燈、內側琥珀色方向燈與後視鏡方向燈。請一併更新車機與座艙 APK。
+**0.8.4 更新**　2025 小改款 Sorento 換上黑色外緣與銀色切削輪輻。收到煞車燈訊號時，左右尾燈的上緣、外側直條和下方折角會一起亮紅，中央高位煞車燈同步亮起。內側琥珀色方向燈仍可獨立閃爍。2022 PHEV 外觀維持原樣。搭配新版車機，導航箭頭也會在航向持續為 0° 或缺失時，依足夠的定位位移校正方向。
 
 Formosa 座艙是連接 C3X／C4 的繁體中文 Android App。寬螢幕介面參考 Kia ccNC，適合在平板或 Android 車機並排查看駕駛視覺和導航。可與 CarrotAssist 繁中並存，連線與授權各自保存。座艙版不使用麥克風，手機語音指令由 CarrotAssist 提供。
 
@@ -10,20 +10,20 @@ Formosa 座艙是連接 C3X／C4 的繁體中文 Android App。寬螢幕介面�
 
 ## 安裝與連線
 
-1. 將車停妥，更新 [carrot-wip](https://github.com/TonyBinheWu/sunnypilot/tree/carrot-wip) 並重新啟動 C3X／C4。座艙介面從車機的 `/cockpit` 載入，0.8.3 搭配介面 21。車機提供燈光和駐車預覽程式，APK 提供車模，請一併更新。
-2. 在 Android 8.0 以上裝置下載並安裝 `CarrotCockpit-TW-0.8.3.apk`。既有相同簽章的座艙版可直接覆蓋安裝。套件名稱為 `me.shind0.carrotweb.tw.cockpit`，版本代碼 19。
+1. 將車停妥，更新 [carrot-wip](https://github.com/TonyBinheWu/sunnypilot/tree/carrot-wip) 並重新啟動 C3X／C4。座艙介面從車機的 `/cockpit` 載入，0.8.4 搭配介面 21。車機提供燈光和駐車預覽程式，APK 提供車模，請一併更新。
+2. 在 Android 8.0 以上裝置下載並安裝 `CarrotCockpit-TW-0.8.4.apk`。既有相同簽章的座艙版可直接覆蓋安裝。套件名稱為 `me.shind0.carrotweb.tw.cockpit`，版本代碼 20。
 3. 讓 Android 裝置和車機連到同一個 Wi-Fi 或熱點。開啟「Formosa 座艙」，選擇搜尋到的車機，或輸入車機的區域網路 IP。此版本需要本地連線。
 4. 在「顯示設定」選擇「自動分割」。若要查看駐車模型，選擇「Kia 環車儀表」，並在「顯示與字體」確認車型與車色。
 
 ### 核對下載檔
 
-[對應原始碼](https://github.com/TonyBinheWu/sunnypilot/tree/carrot-cockpit-tw-v0.8.3)
+[對應原始碼](https://github.com/TonyBinheWu/sunnypilot/tree/carrot-cockpit-tw-v0.8.4)
 
-在 Windows 的下載資料夾開啟 PowerShell，執行 `Get-FileHash .\CarrotCockpit-TW-0.8.3.apk -Algorithm SHA256`。輸出的雜湊值應與上方 SHA-256 連結中的檢查碼一致，英文字母大小寫可忽略。
+在 Windows 的下載資料夾開啟 PowerShell，執行 `Get-FileHash .\CarrotCockpit-TW-0.8.4.apk -Algorithm SHA256`。輸出的雜湊值應與上方 SHA-256 連結中的檢查碼一致，英文字母大小寫可忽略。
 
 ## 寬螢幕首頁
 
-0.8.3 APK 內含本車與道路物件模型。0.8.0 至 0.8.2 APK 內含先前的 Sorento 模型，請覆蓋安裝 0.8.3。瀏覽器會從更新後的車機取得模型。畫面依 Android 實際提供的視窗排版，1920 × 720 是參考尺寸，原車螢幕解析度不一定等於 App 可用尺寸。
+0.8.4 APK 內含本車與道路物件模型。0.8.0 至 0.8.3 APK 內含先前的 Sorento 模型，請覆蓋安裝 0.8.4。瀏覽器會從更新後的車機取得模型。畫面依 Android 實際提供的視窗排版，1920 × 720 是參考尺寸，原車螢幕解析度不一定等於 App 可用尺寸。
 
 - 在「顯示設定」選擇「自動分割」。介面 21 的寬螢幕首頁固定為兩格，左側駕駛視覺約占 54%，右側地圖約占 46%。可用視窗至少 900 × 340 CSS 像素且寬高比至少 3 比 2，或至少 740 × 300 且寬高比至少 2 比 1 時使用此配置。其他尺寸沿用精簡操作列。
 - 點左上選單，或在地圖下方標題或頁碼區左滑，進入應用程式。右滑返回。車況與胎壓、本機音樂都能從選單開啟。點時鐘或從時鐘下拉可開啟快速控制。單頁模式可從「應用程式 → 快速控制」恢復分割。
@@ -71,6 +71,12 @@ Sorento 在縮放鍵旁提供「左前門」。點一下切換到俯視角並打
 
 進入 Live View 時自動收起側邊工具列與事件面板。點「顯示工具列」可開啟詳細資訊、車速面板、視野與當前事件。視野在完整、原始與裁剪間切換，只作用於這個座艙頁面。影格狀態與 HUD 分開，串流連線或車速更新均不能證明影像正常。影像統計沒有有效資料時顯示「—」。此功能沿用 [Carrot Vision Live View](../../docs/CARROT_MOBILE.zh-TW.md)，未整合第三方 APK 或複製第三方素材。
 
+在 **Live View → 顯示工具列 → 顯示設定** 可調整下列項目，選擇會儲存在目前裝置的座艙網頁。
+
+- **前車目標框** 預設開啟，關閉後仍保留距離與狀態提示。
+- **周遭物件框** 預設關閉。青色框標示汽車、巴士、貨車和交通號誌，黃色框標示行人、機車和自行車。僅引用車機已產生的前鏡頭 YOLO 結果。車機須更新並已有 YOLO 預覽輸出（目前需外接 GPU 同時執行視覺和動作模型，且 CPU 有餘裕）。取樣間隔與延遲會影響顯示，沒有對應影格時會清空框線。無框不代表周圍無人車。
+- **行駛路徑** 可選預設道路、彩虹道路或碎石道路。首次使用會沿用既有彩虹道路偏好。這些選項只改變 Live View 的顯示。
+
 設計參考 Kia ccNC 的[首頁與選單](https://ownersmanual.kia.com/ivi/ccNC/AVNT/NZL/English/Systemoverview_home.html)、[快速控制](https://ownersmanual.kia.com/ivi/ccNC/AVNT/NZL/English/Systemoverview_quickcontrol.html)及[分割畫面](https://ownersmanual.kia.com/ivi/ccNC/AVNT/NZL/English/Systemoverview_widget.html)。本機模擬器的車型選項使用合成資料。公開道路示意影格僅在模擬器中顯示，不屬於車機網頁，不代表實際鏡頭、路況或實車測試。
 
 ## 常見問題
@@ -83,7 +89,7 @@ Sorento 在縮放鍵旁提供「左前門」。點一下切換到俯視角並打
 | 注音能選字，搜尋卻沒結果 | 選字由本機完成。請再檢查連線與[導航服務設定](../../docs/NAVIGATION_MAPBOX_OSM.zh-TW.md)。 |
 | 看不到駐車動畫 | 確認儀表模式、P 檔和車況更新，並檢查「駐車轉場」是否設定為直接切換。門片預覽需 WebGL 2。 |
 
-0.8.2 已在瀏覽器用本機 WebRTC 動態測試影像驗證暫停後點按、全畫面、縮小與退出，並檢查 Sorento 預覽，實體 Android 車機仍待驗證。以下保留歷次版本的功能與測試紀錄，操作以本頁上方的 0.8.3 說明為準。
+0.8.2 已在瀏覽器用本機 WebRTC 動態測試影像驗證暫停後點按、全畫面、縮小與退出，並檢查 Sorento 預覽，實體 Android 車機仍待驗證。以下保留歷次版本的功能與測試紀錄，操作以本頁上方的 0.8.4 說明為準。
 
 ## 0.7.1 座艙顯示設定
 

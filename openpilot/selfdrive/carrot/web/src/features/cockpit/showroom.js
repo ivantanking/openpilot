@@ -108,12 +108,20 @@ vec3 faceliftLens(bool turn,float band){
   float surround=max(foot,max(upper,rail*step(h,top)))*smoothstep(.002,.009,h)*smoothstep(.001,.008,u)*(1.-smoothstep(.195,.21,u));
   vec3 lens=vec3(.095,.014,.023)+.025*band;
   lens+=vec3(.145,.006,.009)*blades;
-  lens=mix(lens,tailOn?vec3(1.,.105,.045):vec3(.38,.018,.036),surround);
-  float on=inside?(turn?1.:0.):stop;
-  vec3 lit=inside?vec3(1.,.66,.023):vec3(1.,.137,.049);
-  float spill=exp(-max(0.,abs(across-.5)-.42)*4.-max(0.,abs(v-rows*.5)-rows*.42)*1.6);
-  lens+=on*spill*.29*lit;
-  return mix(lens,lit+vec3(.14,.055,.018)*(1.-cell*2.),on*blades);
+  // The red guide wraps over the top and down the outside. Braking
+  // lights the entire guide even with the position lamps switched off.
+  float guideDistance=min(abs(h-top+.007),min(abs(u-.191),length(vec2(max(0.,.136-u),h-.018))));
+  float halo=exp(-guideDistance*78.)*(1.-smoothstep(.205,.24,u));
+  vec3 guide=tailOn?vec3(.76,.028,.022):vec3(.32,.017,.029);
+  lens+=vec3(1.,.018,.012)*halo*(.32*stop+(tailOn?.09:0.));
+  if(!inside)lens+=stop*vec3(.30,.016,.006)*blades;
+  lens=mix(lens,mix(guide,vec3(1.,.085,.045)+.105*halo,stop),surround);
+  if(inside&&turn){
+    float spill=exp(-max(0.,abs(across-.5)-.42)*4.-max(0.,abs(v-rows*.5)-rows*.42)*1.6);
+    vec3 amber=vec3(1.,.66,.023);
+    lens=mix(lens+.29*spill*amber,amber+vec3(.14,.055,.018)*(1.-cell*2.),blades);
+  }
+  return lens;
 }
 void main(){
   vec3 N=normalize(n);
@@ -150,7 +158,20 @@ void main(){
     // Long soft highlights over the paint, with a separate smoked high stop lens.
     float band=exp(-pow(abs(R.z-.48)*4.,2.))+.5*exp(-pow(abs(R.z+.15)*9.,2.));
     float rim=pow(1.-clamp(dot(N,eye),0.,1.),3.);
-    if(m==0){
+    // MQ4 wheel finishes are independent of paint, roof and body graphics.
+    vec2 hub=vec2(p.x>0.?1.4825:-1.3325,.37055);
+    if(facelift && abs(p.y)>.70 && length(p.xz-hub)<.291 && m!=6){
+      vec2 offset=p.xz-hub;
+      float radius=length(offset);
+      float sweep=exp(-abs(offset.y-.42*offset.x+.11*R.x-.05)*19.);
+      float shine=.30*band+.18*sky+.14*rim+.15*sweep;
+      // Keep the outer lip black even on earlier, silver-lipped meshes.
+      if(radius>.279)rgb=vec3(.014,.016,.019)+shine*.07;
+      else if(m==3)rgb=vec3(.76,.77,.79)+.12*N.z+.08*band+.17*sweep+.12*offset.y;
+      else if(m==7)rgb=vec3(.055,.061,.074)+shine*.44+.06*max(N.z,0.)+.12*step(radius,.035);
+      else if(m==2)rgb=vec3(.105,.108,.115)+shine*.25+.15*step(radius,.075);
+      else rgb=vec3(.022,.025,.031)+shine*.16;
+    }else if(m==0){
       float value=.634+.136*N.z+.098*max(0.,dot(N,normalize(vec3(-.48,.3,1.))))+.048*R.z;
       value+=.037*cos(p.y*5.)-.07*(1.-smoothstep(.24,.61,p.z));
       value+=.046*exp(-pow(abs(abs(p.y)-.49)*8.,2.))*smoothstep(1.54,1.64,p.z);
@@ -225,7 +246,7 @@ void main(){
       }
     }else if(p.z>.68 && p.z<1.29 && (m==0||m==1||m==2)){
       float dz=max(0.,abs(p.z-.978)-.088);
-      if(lamps.x>.9)rgb+=vec3(.49,.012,.006)*exp(-length(vec2(y-.770,dz))*20.);
+      if(lamps.x>.9)rgb+=vec3(.26,.009,.005)*exp(-length(vec2(y-.818,dz))*31.);
       if(turn)rgb+=vec3(.42,.144,.002)*exp(-length(vec2(y-.671,dz))*24.);
     }
   }else if(!facelift && sorento && lamps.x>.9 && p.x< -1.94 && (m==0||m==2||m==1)){
@@ -284,9 +305,19 @@ function readMesh(id){
   if(!buffers.has(id)){
     const controller=new AbortController();
     const timer=setTimeout(()=>controller.abort(),8000);
-    const pending=fetch('/assets/showroom/'+id+'.bin',{signal:controller.signal,cache:'no-cache',credentials:'same-origin'})
-      .then(r=>{if(!r.ok)throw Error('Missing model');return r.arrayBuffer();})
-      .then(data=>{if(!validMesh(data,id))throw Error('Invalid mesh');return data;})
+    const fetchMesh=async url=>{
+      const response=await fetch(url,{signal:controller.signal,cache:'no-cache',credentials:'same-origin'});
+      if(!response.ok)throw Error('Missing model');
+      const data=await response.arrayBuffer();
+      if(!validMesh(data,id))throw Error('Invalid mesh');
+      return data;
+    };
+    const pending=fetchMesh('/assets/showroom/'+id+'.bin')
+      .catch(error=>{
+        // A previous APK may supply the old chassis with different joint ranges.
+        if(id!=='sorento'||controller.signal.aborted)throw error;
+        return fetchMesh('/cockpit/models/sorento.bin');
+      })
       .catch(error=>{buffers.delete(id);throw error;}).finally(()=>clearTimeout(timer));
     buffers.set(id,pending);
   }
