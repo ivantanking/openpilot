@@ -189,6 +189,25 @@ def watch_parked_test(key, args):
   threading.Thread(target=watch, daemon=True).start()
 
 
+def watch_parked_test(key, args):
+  if key != op10.SPRINGBOK or args != ['--parked-test']:
+    raise ValueError('Invalid parked model request')
+  from openpilot.common.params import Params
+  from openpilot.selfdrive.alpamayo.carrot import strictly_parked
+  params = Params()
+  if not strictly_parked(params, 'powered_park', wait=True):
+    raise RuntimeError('Powered Park observer required')
+
+  def watch():
+    try:
+      while strictly_parked(params, 'powered_park'):
+        time.sleep(.04)
+    finally:
+      os._exit(79)
+
+  threading.Thread(target=watch, daemon=True).start()
+
+
 def main():
   key, w, h, socket_fd, file_fd, parent, *args = sys.argv[1:]
   threading.Thread(target=watch_parent, args=(int(parent),), daemon=True).start()
