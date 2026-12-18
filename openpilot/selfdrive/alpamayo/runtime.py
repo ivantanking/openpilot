@@ -522,7 +522,7 @@ def load_adapter(config, *, startup_path=None):
   if extra := settings.keys()-allowed:
     raise ValueError(f'Unexpected selected inference fields: {sorted(extra)}')
   settings['cache_dir'] = str(Path(config['cache']).resolve())
-  from openpilot.selfdrive.alpamayo.inference import chestnut_vram
+  from openpilot.selfdrive.alpamayo.inference import chestnut_vram, startup_progress
   from openpilot.selfdrive.alpamayo.selected import ShadowAdapter
   noise = np.load(settings['initial_noise'], allow_pickle=False)
   if noise.dtype != np.float32 or noise.shape != (1, 64, 2) or np.any(noise):
@@ -544,11 +544,24 @@ def load_adapter(config, *, startup_path=None):
     torch.set_num_threads(2)
     # The frozen adapter alone opens the GPU and checks its weights. Its loader thread receives the
     # exact CPU objects prepared here after the tokenizer and image-processing peaks have passed.
-    with prepared_input_assets(selected_config.checkpoint):
+    record('preparing_inputs')
+    with prepared_input_assets(selected_config.checkpoint), startup_progress(record):
+      record('loading_adapter')
       adapter = ShadowAdapter(selected_config)
   else:
-    adapter = ShadowAdapter(settings)
+    with startup_progress(record):
+      adapter = ShadowAdapter(settings)
   board = {'arch': adapter.manifest['arch']}
+  from openpilot.common import sunny_models
+  key = sunny_models.key_for(True, boot=True)
+  if key in sunny_models.EDGE_MODELS:
+    from openpilot.selfdrive.alpamayo import edge_c4
+    try:
+      edge_c4.bind(adapter, key)
+    except Exception:
+      adapter.close()
+      raise
+    board.update(selection_id=key, projection_sha256=edge_c4.TUNED, package_sha256=edge_c4.digest(key))
   with contextlib.suppress(AttributeError, ValueError, OSError):
     reported, nominal = chestnut_vram(adapter.runtime.backend.device)
     board.update(vram_bytes=reported, nominal_vram_bytes=nominal)

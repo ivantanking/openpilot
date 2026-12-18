@@ -74,7 +74,13 @@ def qualification_id():
   machine = Path('/etc/machine-id').read_bytes().strip()
   if not machine:
     raise ValueError('Missing machine identity')
-  return hashlib.sha256(machine + CONFIG.read_bytes() + identity().encode()).hexdigest()
+  from openpilot.common import sunny_models
+  variant = b''
+  key = sunny_models.key_for(True, boot=True)
+  if key in sunny_models.EDGE_MODELS:
+    from openpilot.selfdrive.alpamayo import edge_c4
+    variant = key.encode() + edge_c4.digest(key).encode()
+  return hashlib.sha256(machine + CONFIG.read_bytes() + identity().encode() + variant).hexdigest()
 
 
 def write(path, text):

@@ -33,7 +33,7 @@ def _params_bool(params: Any, key: str) -> bool:
 
 
 def _lat2v_card() -> bool:
-  return sunny_models.key_for(True, True) == sunny_models.LAT2V and not sunny_models.internal_primary(True)
+  return sunny_models.key_for(True, True) in sunny_models.ALPAMAYO_MODELS and not sunny_models.internal_primary(True)
 
 
 def _lat2v_attempt_status(state, latest, failure):
@@ -76,8 +76,9 @@ def build_status_payload(params: Any | None = None) -> dict[str, Any]:
     return {"ok": True, "available": False}
 
   if _lat2v_card():
-    from openpilot.selfdrive.alpamayo.install import ready
-    compiled = ready()
+    key = sunny_models.key_for(True, True) or sunny_models.LAT2V
+    compiled = sunny_models.lat2v_ready(key)
+    name = sunny_models.EDGE_NAMES.get(key, sunny_models.LAT2V_NAME)
     active = compiled and _params_bool(params, 'UsbGpuActive') and not _params_bool(params, 'UsbGpuLoading')
     waiting = _params_bool(params, 'Lat2vWaitingDisengaged')
     failed = _params_bool(params, 'UsbGpuStartupFailed')
@@ -86,22 +87,28 @@ def build_status_payload(params: Any | None = None) -> dict[str, Any]:
              'lat2v_warming' if _params_bool(params, 'UsbGpuLoading') else 'installed')
     health_stop = None
     gpu_stage = None
-    if state in ('lat2v_warming', 'lat2v_unavailable'):
+    shadow_only = compiled and not active and sunny_models.edge_shadow_only(key)
+    if shadow_only or state in ('lat2v_warming', 'lat2v_unavailable'):
       from openpilot.common.big_model_catalog import boot_id
       from openpilot.selfdrive.alpamayo.install import ROOT
       latest, failure = lat2v_attempt_history(ROOT/'output', boot_id())
-      state, health_stop = _lat2v_attempt_status(state, latest, failure)
+      if shadow_only and state == 'installed':
+        # Shadow mode does not publish plans. Expose this boot's stop reason separately.
+        if latest and failure and latest['started_ns'] == failure['started_ns']:
+          _, health_stop = _lat2v_attempt_status('lat2v_unavailable', latest, failure)
+      else:
+        state, health_stop = _lat2v_attempt_status(state, latest, failure)
       if latest:
         gpu_stage = latest.get('gpu_startup', {}).get('stage')
-    return dict(ok=True, available=True, display_name=sunny_models.LAT2V_NAME, model_id=sunny_models.LAT2V,
-                state=state, last_health_stop=health_stop, gpu_stage=gpu_stage,
+    return dict(ok=True, available=True, display_name=name, model_id=sunny_models.LAT2V, selection_id=key,
+                state=state, last_health_stop=health_stop, gpu_stage=gpu_stage, shadow_only=shadow_only,
                 compiled=compiled, active=active, can_restart=False, engaged=_params_bool(params, 'IsEngaged'),
                 error_code=None, recovery={}, rejection={})
 
   # A sunnypilot graph has its own selection and cache. The legacy manifest
   # may still name the Jetson preset, even while the USB worker is running.
   boot_key = sunny_models.key_for(True, True)
-  if boot_key and boot_key != sunny_models.LAT2V:
+  if boot_key and boot_key not in sunny_models.ALPAMAYO_MODELS:
     entry = sunny_models.catalog()[boot_key]
     source_key = entry.get('source_key', boot_key)
     installed = sunny_models.model_file(boot_key).is_file()
@@ -109,10 +116,18 @@ def build_status_payload(params: Any | None = None) -> dict[str, Any]:
       not sunny_models.internal_primary(True) and _params_bool(params, 'UsbGpuStartupFailed'))
     error_code = 'model_missing' if not installed else 'runtime' if failed else None
     state = 'error' if error_code else 'gpu_warming' if _params_bool(params, 'UsbGpuLoading') else 'installed'
+    report = sunny_models.failure_info(boot_key) if error_code == 'runtime' else {}
+    if boot_key == sunny_models.ETCW:
+      boot = sunny_models.prefs(True)
+      if boot.get('drive_big') == boot_key and boot.get('big') in sunny_models.ALPAMAYO_MODELS:
+        report['fallback_for'] = boot['big']
+    if 'failure_stage' in report:
+      report['sha256'] = entry['sha256']
     return dict(ok=True, available=True, model_id=source_key, model_catalog='comma.ai' if boot_key in sunny_models.op10.MODELS else 'sunnypilot',
-                display_name=entry['name'],
+                display_name=entry['name'], selection_id=boot_key,
                 state=state, compiled=installed, active=False, can_restart=False, engaged=_params_bool(params, 'IsEngaged'),
-                error_code=error_code, recovery={}, rejection={})
+                error_code=error_code, recovery={}, rejection={},
+                **report)
 
   status = read_big_model_status(model_cache_dir()) or {}
   manifest = active_manifest()
@@ -214,6 +229,8 @@ def published_status(payload, runtime):
       payload.update(state='installed', error_code=None)
   if payload['active'] and usb_id == sunny_models.LAT2V:
     payload.update(state='installed', error_code=None, last_health_stop=None, gpu_stage=None)
+    if payload.get('selection_id') in sunny_models.EDGE_MODELS:
+      return {**runtime, 'name': sunny_models.EDGE_NAMES[payload['selection_id']]}
   if hashed:
     if digest.startswith(usb_id) and payload.get('display_name'):
       return {**runtime, 'name': payload['display_name']}
@@ -247,15 +264,26 @@ async def api_diagnostics(request: web.Request) -> web.Response:
   # Older cockpits use the unqualified URL even for the lat2v card.
   if requested_sha is None and _lat2v_card():
     return await api_lat2v_diagnostics(request)
-  manifest = active_manifest()
-  failure = saved_failure(model_cache_dir(), manifest.sha256) if manifest and requested_sha in (None, manifest.sha256) else {}
+  boot_key = sunny_models.key_for(True, True)
+  entry = sunny_models.catalog().get(boot_key) if boot_key and boot_key not in sunny_models.ALPAMAYO_MODELS else None
+  if entry and requested_sha in (None, entry['sha256']):
+    failure = sunny_models.failure_info(boot_key)
+    if sunny_models.failed_key(True) == boot_key:
+      failure.update(error_code='runtime', boot_scope='current')
+    manifest = None
+  else:
+    entry = None
+    manifest = active_manifest()
+    failure = saved_failure(model_cache_dir(), manifest.sha256) if manifest and requested_sha in (None, manifest.sha256) else {}
   if not failure:
     return web.json_response({'ok': False, 'error': 'No matching saved eGPU failure report.'}, status=404, headers={'Cache-Control': 'no-store'})
   bridge = await asyncio.to_thread(get_usbgpu_device)
   usb_link = await asyncio.to_thread(usb_link_diagnostics, getattr(bridge, 'sysfs_name', ''))
   parked = driving_models.offroad(driving_models.device_params())
   current_action = request.app[driving_models.PUBLISHED_MODEL].read(parked)
-  return web.json_response({'model_id': manifest.model_id, 'sha256': manifest.sha256, 'failure': failure,
+  model = (dict(model_id=entry.get('source_key', boot_key), selection_id=boot_key, sha256=entry['sha256']) if entry else
+           dict(model_id=manifest.model_id, sha256=manifest.sha256))
+  return web.json_response({**model, 'failure': failure,
                             'exported_at': datetime.now(UTC).isoformat(), 'bridge_mbps': bridge.speed_mbps if bridge else None,
                             'usb_link': usb_link, 'offroad': parked, 'current_action': current_action},
                            headers={'Cache-Control': 'no-store',
@@ -273,7 +301,8 @@ def lat2v_attempt_history(output, boot, *, include_previous_boot=False):
         if not isinstance(item, dict):
           continue
         if key == 'gpu-startup':
-          if item.get('stage') in ('loading_adapter', 'opening_device', 'device_verified', 'weights_verified'):
+          if item.get('stage') in ('loading_adapter', 'preparing_inputs', 'opening_device', 'device_verified',
+                                    'uploading_weights', 'verifying_weights', 'packing_weights', 'weights_verified'):
             result['gpu_startup'] = {k: item[k] for k in ('stage', 'time_ns', 'arch', 'vram_bytes', 'nominal_vram_bytes', 'weights_sha256') if k in item}
         else:
           result[key] = {k: item[k] for k in ('type', 'detail', 'time_ns', 'reason', 'rejected_ns',
@@ -365,10 +394,12 @@ async def api_lat2v_diagnostics(request: web.Request) -> web.Response:
       replay_power = {key: preparation.get(key) for key in ('time', 'voltage_mv', 'current_ma', 'power_fault')}
     manager, action = lat2v_process_snapshot(selector['offroad'])
     latest, failure = lat2v_attempt_history(install.ROOT/'output', boot_id(), include_previous_boot=True)
-    return {'model_id': 'lat2v', 'boot': selector['boot'], 'next': selector['next'], 'offroad': selector['offroad'],
+    key = selector['boot'].get('large')
+    edge = key in sunny_models.EDGE_MODELS
+    return {'model_id': key if edge else 'lat2v', 'boot': selector['boot'], 'next': selector['next'], 'offroad': selector['offroad'],
             'park_block': selector['lat2v_park_block'], 'installation': selector['lat2v_install'],
             'package_complete': install.complete(), 'gpu_replay_passed': replayed,
-            'package_ready': install.ready(), 'last_worker_attempt': latest, 'last_failed_worker_attempt': failure,
+            'package_ready': sunny_models.lat2v_ready(key) if edge else install.ready(), 'last_worker_attempt': latest, 'last_failed_worker_attempt': failure,
             'manager': manager, 'current_action': action, 'parked_replay_power': replay_power,
             'recent_process_exits': recent_process_exits(Path(REPORT_DIR)),
             'bridge_mbps': bridge.speed_mbps if bridge else None,
