@@ -15,6 +15,36 @@ def watch_parent(pid):
   os._exit(1)
 
 
+def load_lat2v3(model, extend, guard):
+  """Verify all four raw outputs before frame fusion replaces the raw inputs."""
+  from openpilot.sunnypilot.modeld_v2.helpers import PlainJit, read_parts
+  parts, extras = read_parts(str(model))
+  header, blob = parts['run']
+  check = header.get('check')
+  if not check or len(check['outputs']) != 4 or check.get('output_container') != 'output_buffers':
+    raise ValueError('Missing lat2v-3 reference outputs')
+  # Reuse the read-only weight allocations for the fused graph.
+  shared = {}
+  guard.check()
+  PlainJit(header, blob, verify=True, shared=shared)
+  guard.check()
+  fused, combined = extend(parts, extras)['run']
+  return extras | {'run': PlainJit(fused, combined, shared=shared)}
+
+
+def check_lat2v3_cadence(engine, frames, transforms, inputs, device):
+  """Use the same 20 Hz startup budget as the other experimental ETCW variants."""
+  durations = []
+  for _ in range(20):
+    start = time.monotonic()
+    result = engine.run(frames, transforms, inputs)
+    if device.error_state.host.view(fmt='q')[0] or 'action' not in result or result['action'].shape != (1, 2):
+      raise RuntimeError('lat2v-3 startup inference failed')
+    durations.append(time.monotonic() - start)
+  if sum(durations) > len(durations) * .05 or max(durations) >= .15:
+    raise RuntimeError('lat2v-3 failed 20 Hz startup check')
+
+
 def load_engine(key, w, h, validate_device=None, *, shared=None):
   if key in op10.MODELS:
     from openpilot.selfdrive.modeld.openpilot10 import load
@@ -26,11 +56,17 @@ def load_engine(key, w, h, validate_device=None, *, shared=None):
   # Host-sampled profiles do not load the separate stock GPU warp.
   if library.digest(model) != entry['sha256'] or ('camera_view' not in entry and library.digest(warp) != library.WARPS[warp.name][0]):
     raise ValueError('sunnypilot model or camera kernel checksum mismatch')
+  supply = None
   if big:
+    from openpilot.common import device_inference
     from openpilot.selfdrive.modeld.precompiled_worker import claim_gpu_owner
-    from openpilot.selfdrive.modeld.egpu_power import configure_chestnut_power
     claim_gpu_owner()
-    cap = configure_chestnut_power()
+    if key == library.LAT2V_3 or (library.is_etcw(key) and (device_inference.C4 or device_inference.PHYSICAL)):
+      from openpilot.selfdrive.modeld.egpu_power_guard import configure_etcw_load
+      cap, supply = configure_etcw_load()
+    else:
+      from openpilot.selfdrive.modeld.egpu_power import configure_chestnut_power
+      configure_chestnut_power()
   sys.path.insert(0, str(library.runtime()))
   os.environ.update(DEV='USB+AMD:LLVM' if big else 'QCOM', GMMU='0', JIT_BATCH_SIZE='0')
   from tinygrad import Device
@@ -47,165 +83,25 @@ def load_engine(key, w, h, validate_device=None, *, shared=None):
     usb = Device['AMD'].is_usb
     if (usb() if callable(usb) else usb) is not True:
       raise RuntimeError('USB AMD backend required')
+  guard = None
+  if supply is not None:
+    from openpilot.selfdrive.modeld.egpu_power_guard import attach
+    guard = attach(Device['AMD'], cap, expected_direct=supply)
   if validate_device is not None:
     validate_device(Device['AMD'])
   device = 'AMD' if big else 'QCOM'
   if 'camera_view' in entry:
     from openpilot.sunnypilot.modeld_v2.tw_runtime import create_engine
-    return create_engine(model, entry, int(w), int(h), Device[device])
-  jits = load_model(str(model), extend=fused_with_warp(int(w), int(h), big))
-  adapter = get_model_adapter(jits, int(w), int(h), device, device, jits['metadata'].get('warp_dev',device), big)
-  engine = Inference(adapter, entry)
-  if big:
-    engine.power_guard = guard
+    engine = create_engine(model, entry, int(w), int(h), Device[device])
+  else:
+    extend = fused_with_warp(int(w), int(h), big)
+    jits = load_lat2v3(model, extend, guard) if key == library.LAT2V_3 else load_model(str(model), extend=extend)
+    adapter = get_model_adapter(jits, int(w), int(h), device, device, jits['metadata'].get('warp_dev',device), big)
+    engine = Inference(adapter, entry)
+  if guard is not None:
+    guard.check()
+    engine.guard = guard
   return engine
-
-
-def camera_bytes(adapter, allocation):
-  # Legacy QCOM constructs a full-size Tensor. Only expose a shorter view
-  # when the consumer explicitly copies the two aligned NV12 planes.
-  stride, rows, uv_rows, size = adapter.nv12_info
-  if size != allocation:
-    raise ValueError('camera allocation mismatch')
-  planes = stride * (rows + uv_rows)
-  if adapter.frame_copy_size == planes and (
-      (adapter.is_native and adapter.warp_frame_size == planes) or
-      (not adapter.is_native and adapter.chestnut and hasattr(adapter, 'frame_slots'))):
-    return planes
-  return size
-
-
-def watch_parked_test(key, args):
-  if key != op10.SPRINGBOK or args != ['--parked-test']:
-    raise ValueError('Invalid parked model request')
-  from openpilot.common.params import Params
-  from openpilot.selfdrive.alpamayo.carrot import strictly_parked
-  params = Params()
-  if not strictly_parked(params, 'powered_park', wait=True):
-    raise RuntimeError('Powered Park observer required')
-
-  def watch():
-    try:
-      while strictly_parked(params, 'powered_park'):
-        time.sleep(.04)
-    finally:
-      os._exit(79)
-
-  threading.Thread(target=watch, daemon=True).start()
-
-
-def watch_parked_test(key, args):
-  if key != op10.SPRINGBOK or args != ['--parked-test']:
-    raise ValueError('Invalid parked model request')
-  from openpilot.common.params import Params
-  from openpilot.selfdrive.alpamayo.carrot import strictly_parked
-  params = Params()
-  if not strictly_parked(params, 'powered_park', wait=True):
-    raise RuntimeError('Powered Park observer required')
-
-  def watch():
-    try:
-      while strictly_parked(params, 'powered_park'):
-        time.sleep(.04)
-    finally:
-      os._exit(79)
-
-  threading.Thread(target=watch, daemon=True).start()
-
-
-def watch_parked_test(key, args):
-  if key != op10.SPRINGBOK or args != ['--parked-test']:
-    raise ValueError('Invalid parked model request')
-  from openpilot.common.params import Params
-  from openpilot.selfdrive.alpamayo.carrot import strictly_parked
-  params = Params()
-  if not strictly_parked(params, 'powered_park', wait=True):
-    raise RuntimeError('Powered Park observer required')
-
-  def watch():
-    try:
-      while strictly_parked(params, 'powered_park'):
-        time.sleep(.04)
-    finally:
-      os._exit(79)
-
-  threading.Thread(target=watch, daemon=True).start()
-
-
-def watch_parked_test(key, args):
-  if key != op10.SPRINGBOK or args != ['--parked-test']:
-    raise ValueError('Invalid parked model request')
-  from openpilot.common.params import Params
-  from openpilot.selfdrive.alpamayo.carrot import strictly_parked
-  params = Params()
-  if not strictly_parked(params, 'powered_park', wait=True):
-    raise RuntimeError('Powered Park observer required')
-
-  def watch():
-    try:
-      while strictly_parked(params, 'powered_park'):
-        time.sleep(.04)
-    finally:
-      os._exit(79)
-
-  threading.Thread(target=watch, daemon=True).start()
-
-
-def watch_parked_test(key, args):
-  if key != op10.SPRINGBOK or args != ['--parked-test']:
-    raise ValueError('Invalid parked model request')
-  from openpilot.common.params import Params
-  from openpilot.selfdrive.alpamayo.carrot import strictly_parked
-  params = Params()
-  if not strictly_parked(params, 'powered_park', wait=True):
-    raise RuntimeError('Powered Park observer required')
-
-  def watch():
-    try:
-      while strictly_parked(params, 'powered_park'):
-        time.sleep(.04)
-    finally:
-      os._exit(79)
-
-  threading.Thread(target=watch, daemon=True).start()
-
-
-def watch_parked_test(key, args):
-  if key != op10.SPRINGBOK or args != ['--parked-test']:
-    raise ValueError('Invalid parked model request')
-  from openpilot.common.params import Params
-  from openpilot.selfdrive.alpamayo.carrot import strictly_parked
-  params = Params()
-  if not strictly_parked(params, 'powered_park', wait=True):
-    raise RuntimeError('Powered Park observer required')
-
-  def watch():
-    try:
-      while strictly_parked(params, 'powered_park'):
-        time.sleep(.04)
-    finally:
-      os._exit(79)
-
-  threading.Thread(target=watch, daemon=True).start()
-
-
-def watch_parked_test(key, args):
-  if key != op10.SPRINGBOK or args != ['--parked-test']:
-    raise ValueError('Invalid parked model request')
-  from openpilot.common.params import Params
-  from openpilot.selfdrive.alpamayo.carrot import strictly_parked
-  params = Params()
-  if not strictly_parked(params, 'powered_park', wait=True):
-    raise RuntimeError('Powered Park observer required')
-
-  def watch():
-    try:
-      while strictly_parked(params, 'powered_park'):
-        time.sleep(.04)
-    finally:
-      os._exit(79)
-
-  threading.Thread(target=watch, daemon=True).start()
 
 
 def watch_parked_test(key, args):
@@ -270,6 +166,8 @@ def main():
       engine.run(frames, transforms, dummy)
       if engine.chestnut and Device['AMD'].error_state.host.view(fmt='q')[0]:
         raise RuntimeError('AMD runtime error during sunnypilot warmup')
+    if key == library.LAT2V_3:
+      check_lat2v3_cadence(engine, frames, transforms, dummy, Device['AMD'])
     if sampled:
       engine.check_cadence(frames, Device['AMD'] if engine.chestnut else None)
     engine.reset()
@@ -292,7 +190,7 @@ def main():
         if engine.chestnut and Device['AMD'].error_state.host.view(fmt='q')[0]:
           raise RuntimeError('AMD runtime error')
         conn.send((True, output))
-        if key == op10.SPRINGBOK:
+        if key == op10.SPRINGBOK or (library.is_etcw(key) and engine.guard is not None):
           # Refresh SMU/PPT a frame early in the idle interval. Synchronous
           # checks before and after each graph remain mandatory if overdue.
           if time.monotonic() + .080 >= engine.guard.check_at:
@@ -312,7 +210,7 @@ def main():
     conn.send((False, str(exc)))
   finally:
     conn.close()
-    if key == op10.SPRINGBOK:
+    if key == op10.SPRINGBOK or library.is_etcw(key):
       # Stop native sampling together with the owner, before Python destructors
       # can tear down the shared libusb handle.
       os._exit(0)

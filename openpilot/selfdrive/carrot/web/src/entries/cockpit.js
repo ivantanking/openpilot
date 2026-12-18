@@ -41,7 +41,7 @@ window.addEventListener('load',()=>{void preloadShowroom();},{once:true});
 let preview3d=null,previewOwner=null;
 function releasePreview(){preview3d?.destroy();preview3d=previewOwner=null;}
 window.addEventListener('pagehide',event=>{
-  if(event.persisted){preview3d?.pause();kiaRenderer.pause();}
+  if(event.persisted){preview3d?.pause();kiaRenderer.suspend();}
   else {releasePreview();kiaRenderer.destroy();}
 });
 let socket=null,retry=null,guard=null,failures=0,transportPhase='connecting',transportReason='',epoch=0,view='vision',primary='vision',busy=false,currentMode=null,coreReady=false,coreFaulted=false,dismissed=false,hudHadData=false;
@@ -598,18 +598,18 @@ for(const [id,color] of Object.entries(VEHICLE_PAINTS)){
   button.setAttribute('style','--paint:'+color);button.onclick=()=>savePaint(id);
   $('ccSwatches').append(button);swatches.push([id,button]);
 }
-function updatePaintPreview(skin){
+function updatePaintPreview(skin,lamps){
   if(!$('displaySettings').open)return;
   const canvas=$('paintPreview');
   const w=canvas.clientWidth*2,h=canvas.clientHeight*2;
   if(!w||!h)return;
-  const key=[w,h,skin.id,skin.paint,skin.paintId,skin.finish,skin.livery,showroomRevision(),savingPaint].join('/');
+  const key=[w,h,skin.id,skin.paint,skin.paintId,skin.finish,skin.livery,showroomRevision(),savingPaint,JSON.stringify(lamps)].join('/');
   if(key===previewKey)return;
   previewKey=key;
   canvas.width=w;canvas.height=h;
   const ctx=canvas.getContext('2d'),project=inspectorCamera(w,h,.89,.28);
-  const available=drawShowroom(ctx,project,skin);
-  if(!available)drawCockpitVehicle(ctx,project,{skin});
+  const available=drawShowroom(ctx,project,skin,lamps);
+  if(!available)drawCockpitVehicle(ctx,project,{skin,lamps});
   for(const button of finishButtons){
     if(button.dataset.finish==='roof')button.textContent=skin.style==='sorento'?'全景天窗':'黑車頂';
     button.disabled=!available;
@@ -726,11 +726,21 @@ function scheduleReconnect(reason){
   retry=setTimeout(()=>{retry=null;connect();},delay);
 }
 function reconnect(){disconnect();failures=0;if(!paused&&!document.hidden)connect();}
-document.addEventListener('visibilitychange',()=>{disconnect();if(!document.hidden&&!paused)connect();});window.addEventListener('pagehide',()=>{cancelLiveEntry();livePanel.stop();disconnect();});window.addEventListener('pageshow',()=>{if(!paused)connect();});window.addEventListener('online',reconnect);
+function resumeDisplay(){
+  if(paused||document.hidden)return;
+  connect();
+  render();
+}
+document.addEventListener('visibilitychange',()=>{
+  disconnect();
+  if(document.hidden)kiaRenderer.suspend();
+  else resumeDisplay();
+});
+window.addEventListener('pagehide',()=>{cancelLiveEntry();livePanel.stop();disconnect();});window.addEventListener('pageshow',resumeDisplay);window.addEventListener('online',reconnect);
 $('connection').onclick=()=>{$('connectionDetails').showModal();};
 $('retryConnection').onclick=()=>{reconnect();coreWindow()?.CarrotVisionRaw?.reconnect?.();};
 function render(){
-  if(document.hidden)return;vehicleSkin.refresh();const choice=coreWindow()?.getWebSettingByKey?.("vision_vehicle_model")||"auto";if(!modelSelect.disabled&&document.activeElement!==modelSelect)modelSelect.value=choice;const skin=paintedVehicle(selectedSkin(vehicleSkin.current(),choice),coreWindow()?.getWebSettingByKey?.("vision_vehicle_color"));Object.assign(skin,decoration);currentShowroomSkin=skin;updatePaintPreview(skin);$('vehicleSkinStatus').textContent=`${skin.manual?'手動選擇':skin.identity?'自動選擇':'車型未確認'} · ${skin.name}（示意）`;$('skinLabel').textContent=skin.name+' · 示意外觀';if(!savingPaint&&document.activeElement!==$('vehiclePaint'))showPaint(skin.paintId);const t=telemetry(state),model=state.get('modelV2'),radar=state.get('radarState');
+  if(paused||document.hidden)return;vehicleSkin.refresh();const choice=coreWindow()?.getWebSettingByKey?.("vision_vehicle_model")||"auto";if(!modelSelect.disabled&&document.activeElement!==modelSelect)modelSelect.value=choice;const skin=paintedVehicle(selectedSkin(vehicleSkin.current(),choice),coreWindow()?.getWebSettingByKey?.("vision_vehicle_color"));Object.assign(skin,decoration);currentShowroomSkin=skin;$('vehicleSkinStatus').textContent=`${skin.manual?'手動選擇':skin.identity?'自動選擇':'車型未確認'} · ${skin.name}（示意）`;$('skinLabel').textContent=skin.name+' · 示意外觀';if(!savingPaint&&document.activeElement!==$('vehiclePaint'))showPaint(skin.paintId);const t=telemetry(state),model=state.get('modelV2'),radar=state.get('radarState');
   const frameWindow=coreWindow();
   const started = state.get('deviceState')?.started;
   drivingOnDevice=started===true && !t.parked;
@@ -808,6 +818,8 @@ function render(){
   document.body.dataset.parked=String(t.parked);
   const now=performance.now(), car=state.get('carState'), stamp=state.stamp('carState');
   const validCar=car?.canValid===true && !car.canTimeout && !car._sourceInvalid && Number.isFinite(stamp) && now>=stamp && now-stamp<=500;
+  const lights=vehicleLamps(car,!validCar,now,skin.id);
+  updatePaintPreview(skin,skin.id==='sorento'?lights:{});
   const battery=tractionBatteryPercent(car,vehicleSkin.current(),stamp,now);
   if($('vehicleDetails').open){
     $('ccFactGear').textContent=validCar?$('gear').textContent:'—';
@@ -851,7 +863,6 @@ function render(){
     const stamps={carState:stamp,modelV2:state.stamp('modelV2'),radarState:state.stamp('radarState')};
     const traffic=cockpitTraffic(model,radar,stamps,now,[],car,intent?.corners,intent?.sceneObjects ?? null,intent?.signalHeads);
     const freshModel=!model?._sourceInvalid && Number.isFinite(stamps.modelV2) && now>=stamps.modelV2 && now-stamps.modelV2<=500;
-    const lights=vehicleLamps(car,!validCar,now);
     const night=document.body.classList.contains('night');
     const road=freshModel?model:null;
     const liveCar=validCar?car:null;
@@ -878,7 +889,7 @@ function render(){
     camera.parkingPoints=preview.parking?.flatMap(slot=>slot.corners);
     if(observed)$('sceneStatus').textContent='停車俯視 · 車機 USB eGPU 模型'+(preview.parkingCue?' · 距前鏡頭約 '+Math.round(preview.parkingCue.distance)+' m':'')+(observed.slots.length?' · 影像覆核車格 '+observed.slots.length:'');
   }
-  const lamps=vehicleLamps(car,!car,at);
+  const lamps=lights;
   const factory=coreWindow()?.CarrotCreateDrivingScene3D;
   if(previewOwner!==factory){releasePreview();if(factory){
     previewOwner=factory;preview3d=factory(document,coreWindow(),{localScene:true});$('scene-surface').appendChild(preview3d.canvas);
@@ -909,7 +920,7 @@ $('modeApply').onclick=async()=>{
   try{const r=await fetch('/api/param_set',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({name:'MyDrivingMode',value:mode,source:'cockpit'})});if(!r.ok)throw Error();await modeRead();$('profileStatus').textContent=currentMode===mode?`已確認儲存：${MODES[mode]}`:'設定結果不一致，請到控制與設定確認。';}
   catch{$('profileStatus').textContent='結果未確認；不會自動重送，請到控制與設定查看。';}finally{busy=false;document.querySelectorAll('[data-mode]').forEach(x=>x.disabled=false);}
 };
-window.CarrotCockpit={layoutVersion,back(){const dialog=document.activeElement?.closest?.('dialog[open]') || document.querySelector('dialog[open]');if(dialog){dialog.close();return true;}if(panes().map&&nav.contentDocument?.body.classList.contains('search-open')){if(!navKeys?.back())closeNavigationSearch(true);return true;}if(view!=='navigation'&&closeEmbeddedDialog(coreWindow()))return true;if(view==='setting'&&backInSettings(coreWindow()))return true;if(view==='vision'&&document.body.classList.contains('advanced-vision')){advancedVision(false);return true;}if(!['vision','navigation'].includes(view)){panel(primary);return true;}if(liveEntry!==null){cancelLiveEntry();return true;}if(document.body.dataset.liveFull==='true'){setLiveFull(false);return true;}if(livePanel.active()){exitLive();return true;}if(expanded){restoreHome();return true;}return false;},pause(){if(paused)return;cancelLiveEntry();livePanel.select(false);paused=true;updateCamera('');syncPanes();disconnect();selectCore('setting');},resume(){paused=false;syncPanes();selectCore(visibleCore());connect();}};
+window.CarrotCockpit={layoutVersion,back(){const dialog=document.activeElement?.closest?.('dialog[open]') || document.querySelector('dialog[open]');if(dialog){dialog.close();return true;}if(panes().map&&nav.contentDocument?.body.classList.contains('search-open')){if(!navKeys?.back())closeNavigationSearch(true);return true;}if(view!=='navigation'&&closeEmbeddedDialog(coreWindow()))return true;if(view==='setting'&&backInSettings(coreWindow()))return true;if(view==='vision'&&document.body.classList.contains('advanced-vision')){advancedVision(false);return true;}if(!['vision','navigation'].includes(view)){panel(primary);return true;}if(liveEntry!==null){cancelLiveEntry();return true;}if(document.body.dataset.liveFull==='true'){setLiveFull(false);return true;}if(livePanel.active()){exitLive();return true;}if(expanded){restoreHome();return true;}return false;},pause(){if(paused)return;cancelLiveEntry();livePanel.select(false);paused=true;updateCamera('');syncPanes();disconnect();kiaRenderer.suspend();selectCore('setting');},resume(){paused=false;syncPanes();selectCore(visibleCore());resumeDisplay();}};
 const vehicleParking=vehicleParkingSource(window);
 const updateClock=()=>{$('clock').textContent=cockpitClock();};updateClock();setInterval(updateClock,1000);document.addEventListener('visibilitychange',updateClock);
 panel(view);connect();setInterval(()=>{if(!paused)render();},100);render();
