@@ -1,4 +1,5 @@
 """sunnypilot plain artifact worker. Keep the selector's tinygrad out of the primary interpreter."""
+import gc
 import mmap
 from multiprocessing.connection import Connection
 import os
@@ -26,26 +27,34 @@ def load_lat2v3(model, extend, guard):
   # Reuse the read-only weight allocations for the fused graph.
   shared = {}
   guard.check()
+  from openpilot.selfdrive.modeld.egpu_events import log_event
+  log_event('lat2v3_reference', ppt_w=guard.cap)
   PlainJit(header, blob, verify=True, shared=shared)
   guard.check()
   # _allocate_buffers gives writable scratch unique object keys. Only tuple keys
   # (immutable data and the device mapping flag) can be reused across graphs.
   shared = {key: value for key, value in shared.items() if isinstance(key, tuple)}
+  log_event('lat2v3_reference_passed', ppt_w=guard.cap)
   fused, combined = extend(parts, extras)['run']
   return extras | {'run': PlainJit(fused, combined, shared=shared)}
 
 
-def check_lat2v3_cadence(engine, frames, transforms, inputs, device):
+def check_etcw_cadence(engine, frames, transforms, inputs, device, key):
   """Use the same 20 Hz startup budget as the other experimental ETCW variants."""
   durations = []
   for _ in range(20):
     start = time.monotonic()
+    if (before_upload := engine.guard.before_upload) is not None:
+      before_upload()
     result = engine.run(frames, transforms, inputs)
     if device.error_state.host.view(fmt='q')[0] or 'action' not in result or result['action'].shape != (1, 2):
-      raise RuntimeError('lat2v-3 startup inference failed')
+      raise RuntimeError(f'{key} startup inference failed')
     durations.append(time.monotonic() - start)
+  from openpilot.selfdrive.modeld.egpu_events import log_event
+  log_event('etcw_cadence', model=key, frames=len(durations), mean_ms=round(sum(durations)*1000/len(durations), 2),
+            max_ms=round(max(durations)*1000, 2))
   if sum(durations) > len(durations) * .05 or max(durations) >= .15:
-    raise RuntimeError('lat2v-3 failed 20 Hz startup check')
+    raise RuntimeError(f'{key} failed 20 Hz startup check')
 
 
 def load_engine(key, w, h, validate_device=None, *, shared=None):
@@ -66,7 +75,7 @@ def load_engine(key, w, h, validate_device=None, *, shared=None):
     claim_gpu_owner()
     if key == library.LAT2V_3 or (library.is_etcw(key) and (device_inference.C4 or device_inference.PHYSICAL)):
       from openpilot.selfdrive.modeld.egpu_power_guard import configure_etcw_load
-      cap, supply = configure_etcw_load()
+      cap, supply = configure_etcw_load(lat2v3=key == library.LAT2V_3)
     else:
       from openpilot.selfdrive.modeld.egpu_power import configure_chestnut_power
       configure_chestnut_power()
@@ -90,6 +99,9 @@ def load_engine(key, w, h, validate_device=None, *, shared=None):
   if supply is not None:
     from openpilot.selfdrive.modeld.egpu_power_guard import attach
     guard = attach(Device['AMD'], cap, expected_direct=supply)
+    if supply is not None:
+      from openpilot.selfdrive.modeld.egpu_power_guard import limit_etcw_boost
+      limit_etcw_boost(Device['AMD'], guard, key)
   if validate_device is not None:
     validate_device(Device['AMD'])
   device = 'AMD' if big else 'QCOM'
@@ -126,6 +138,87 @@ def watch_parked_test(key, args):
   threading.Thread(target=watch, daemon=True).start()
 
 
+def bind_camera_packet(adapter, shared, planes, tensor):
+  """Share an unsplit NPY upload packet with modeld. No GPU mapping of cached VisionIPC buffers."""
+  import numpy as np
+  if adapter.chestnut is not True or adapter.frame_copy_size != planes:
+    return None
+  names = [adapter._road_key, adapter._wide_key]
+  if list(adapter._vision_input_names) != names or 'light_img' in adapter.numpy_inputs:
+    return None
+  if adapter.is_native:
+    if adapter.split or adapter.warp_frame_size != planes or adapter.frames.shape != (2, planes):
+      return None
+    old, slots = adapter.packed_input, adapter.frames
+  else:
+    if not hasattr(adapter, 'frame_slots') or 'packed_npy_inputs' not in adapter.input_queues or set(adapter.frame_slots) != set(names):
+      return None
+    slots = [adapter.frame_slots[name] for name in names]
+    old = slots[0].base
+  if not isinstance(old, np.ndarray) or old.dtype != np.uint8 or old.ndim != 1 or not old.flags.c_contiguous:
+    return None
+  head = old.nbytes - 2 * planes
+  if not 0 <= head <= 65536 or old.nbytes > len(shared):
+    return None
+  for index, frame in enumerate(slots):
+    if (frame.dtype != np.uint8 or not frame.flags.c_contiguous or frame.nbytes != planes or
+        frame.ctypes.data != old.ctypes.data + head + index * planes):
+      return None
+  packet = np.frombuffer(shared, np.uint8, count=old.nbytes)
+  views = {}
+  for key, view in adapter.numpy_inputs.items():
+    offset = view.ctypes.data - old.ctypes.data
+    if offset < 0 or offset + view.nbytes > head or not view.flags.c_contiguous:
+      return None
+    views[key] = np.ndarray(view.shape, view.dtype, buffer=packet, offset=offset)
+  host = tensor(packet, device='NPY').realize()
+  mapped = np.frombuffer(host._buffer().as_memoryview(allow_zero_copy=True), np.uint8)
+  if mapped.shape != packet.shape or mapped.ctypes.data != packet.ctypes.data:
+    return None
+  packet[:] = old
+  pair = packet[head:].reshape(2, planes)
+  if adapter.is_native:
+    adapter.packed_input, adapter.host, adapter.frames = packet, host, pair
+  else:
+    adapter.input_queues['packed_npy_inputs'] = host
+    adapter.frame_slots.update(zip(names, pair, strict=True))
+  adapter.numpy_inputs.update(views)
+  return head
+
+
+class FrameGC:
+  """Keep automatic cyclic collections out of USB snapshots and inference."""
+  def __init__(self):
+    # This process owns exactly one engine until exit. Freeze the persistent
+    # warmed graph, not the temporary buffers left by loading or self-test.
+    gc.collect()
+    gc.freeze()
+    gc.disable()
+    self.remaining = 100
+
+  def after_send(self):
+    self.remaining -= 1
+    if self.remaining == 0:
+      gc.collect()
+      self.remaining = 100
+
+
+def plane_span(engine, sampled, allocation):
+  # Native split inputs slice warp_frame_size before staging to QCOM.
+  # Legacy QCOM passes the entire Tensor to its warp and must stay full size.
+  adapter = engine.adapter
+  if sampled:
+    span = engine.sampler.length
+  elif getattr(adapter, 'is_native', False):
+    span = adapter.warp_frame_size
+  elif getattr(adapter, 'chestnut', False):
+    span = adapter.frame_copy_size
+  else:
+    return None
+  stride, rows, uv, size = adapter.nv12_info
+  return span if allocation == size and span == stride * (rows + uv) and 0 < span < size else None
+
+
 def main():
   key, w, h, socket_fd, file_fd, parent, *args = sys.argv[1:]
   threading.Thread(target=watch_parent, args=(int(parent),), daemon=True).start()
@@ -156,6 +249,22 @@ def main():
     dummy = {'desire_pulse': np.zeros(8), 'lateral_control_params': np.zeros(2),
              'action_t': np.zeros(2), 'traffic_convention': np.array([1., 0.])}
     sampled = 'camera_view' in library.catalog().get(key, {})
+    direct = None
+    if not sampled and key not in op10.MODELS and getattr(adapter, 'chestnut', False) is True:
+      from tinygrad import Tensor
+      from openpilot.system.camerad.cameras.nv12_info import get_nv12_info
+      stride, rows, uv_rows, allocation = get_nv12_info(int(w), int(h))
+      if size != allocation:
+        raise ValueError('Unexpected camera allocation')
+      direct = bind_camera_packet(adapter, shared, stride * (rows + uv_rows), Tensor)
+      from openpilot.selfdrive.modeld.egpu_events import log_event
+      log_event('sunny_camera_packet', model=key, direct=direct is not None,
+                ipc_bytes=2 * (stride * (rows + uv_rows) if direct is not None else size))
+      if direct is not None:
+        frames = {}  # The parent writes both camera planes in place before sending each command.
+    span = plane_span(engine, sampled, size) if direct is None and key not in op10.MODELS else None
+    if span is not None:
+      frames = {name: frame[:span] for name, frame in frames.items()}
     if sampled:
       from openpilot.sunnypilot.modeld_v2.tw_runtime import startup_transforms
       transforms = startup_transforms((int(w), int(h)))
@@ -169,12 +278,23 @@ def main():
       engine.run(frames, transforms, dummy)
       if engine.chestnut and Device['AMD'].error_state.host.view(fmt='q')[0]:
         raise RuntimeError('AMD runtime error during sunnypilot warmup')
-    if key == library.LAT2V_3:
-      check_lat2v3_cadence(engine, frames, transforms, dummy, Device['AMD'])
+    if key == library.LAT2V_3 or (key in (library.ETCW, library.ETCW_CHOICE) and engine.guard is not None):
+      check_etcw_cadence(engine, frames, transforms, dummy, Device['AMD'], key)
     if sampled:
       engine.check_cadence(frames, Device['AMD'] if engine.chestnut else None)
     engine.reset()
-    conn.send((True, [k for k in ('nav_map', 'navigation') if k in adapter.numpy_inputs]))
+    views = [k for k in ('nav_map', 'navigation') if k in adapter.numpy_inputs]
+    if direct is not None:
+      ready = {'views': views, 'packet_offset': direct}
+    elif span is not None:
+      ready = {'views': views, 'plane_bytes': span}
+    else:
+      ready = views
+    frame_gc = FrameGC()
+    # A competing parent watcher must not hold the GIL for the entire
+    # 5 ms voltage budget. The native supervisor remains independent.
+    sys.setswitchinterval(min(sys.getswitchinterval(), .001))
+    conn.send((True, ready))
     next_report = 0.
     while True:
       cmd = conn.recv()
@@ -184,12 +304,9 @@ def main():
         conn.send((True, None))
       else:
         started = time.monotonic()
-        if workload:
-          engine.power_guard.check()
-        paired = len(cmd) == 4 and cmd[0] == 'paired'
-        output = engine.run(frames, *(cmd[2:] if paired else cmd))
-        if workload:
-          engine.power_guard.check()
+        if (before_upload := getattr(getattr(engine, 'guard', None), 'before_upload', None)) is not None:
+          before_upload()
+        output = engine.run(frames, *cmd)
         if engine.chestnut and Device['AMD'].error_state.host.view(fmt='q')[0]:
           raise RuntimeError('AMD runtime error')
         conn.send((True, output))
@@ -207,6 +324,8 @@ def main():
             next_report = finished + 5.
             log_event('sunny_sampled_slow', model=key, sampling_ms=round(engine.sample_ms, 2),
                       worker_ms=round((finished-started)*1000, 2))
+        del output, cmd
+        frame_gc.after_send()
   except (EOFError, BrokenPipeError):
     pass
   except Exception as exc:

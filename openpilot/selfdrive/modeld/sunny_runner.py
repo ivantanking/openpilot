@@ -14,6 +14,7 @@ import time
 import numpy as np
 
 from openpilot.common import sunny_models as catalog, openpilot10_models as op10
+from openpilot.common.egpu_diagnostics import watchdog_reason
 from openpilot.selfdrive.modeld.egpu_events import log_event
 from openpilot.system.camerad.cameras.nv12_info import get_nv12_info
 
@@ -69,6 +70,7 @@ class Sender:
 
 class SunnyModelState:
   frame_offset = 0
+  copy_bytes = None
   springbok = False
   signal_shadow = None
   sampled_camera = False
@@ -114,25 +116,46 @@ class SunnyModelState:
                                            str(width), str(height), str(b.fileno()), str(f.fileno()), str(os.getpid()), *parked_args],
                                           pass_fds=(b.fileno(), f.fileno()))
         self.responses = queue.SimpleQueue()
-        threading.Thread(target=read_responses, args=(self.connection, self.responses, export_images), daemon=True).start()
-        self._accept_layout(self.receive(105))
-        # The paired replay owns its two senders. A standalone USB worker
-        # also needs bounded dispatch if its peer stops draining the socket.
-        if self.usbgpu and not export_images:
-          self.sender = Sender(self)
+        threading.Thread(target=read_responses, args=(self.connection, self.responses), daemon=True).start()
+        self._accept_layout(self.receive(105), self.stride * (y_height + uv_height))
     except BaseException:
       self.close()
       raise
 
-  def _accept_layout(self, ready):
-    # Old workers report just the navigation inputs and need the full slot.
-    views, count = (ready, self.size) if isinstance(ready, list) else (ready['views'], ready['camera_bytes'])
-    stride, rows, uv_rows, size = get_nv12_info(*self.dims)
-    if size != self.size or type(count) is not int or count not in (size, stride * (rows + uv_rows)):
-      raise ValueError('unexpected worker frame length')
-    self.views = dict.fromkeys(views)
-    # The local worker stages one pair on behalf of both readers.
-    self.copy_size = max(count, self.image_owner.copy_size) if self.image_owner is not None else count
+  def _accept_layout(self, ready, planes):
+    if isinstance(ready, dict) and 'plane_bytes' in ready:
+      count = ready['plane_bytes']
+      if (set(ready) != {'views', 'plane_bytes'} or type(count) is not int or count != planes or self.frame_offset or
+          not 0 < count <= self.size or 2 * self.size > len(self.shared)):
+        raise ValueError('Invalid shared NV12 plane layout')
+      self.copy_bytes = count
+      ready = ready['views']
+    elif isinstance(ready, dict):
+      offset = ready['packet_offset']
+      if (not self.usbgpu or self.sampled_camera or self.frame_offset or type(offset) is not int or
+          not 0 <= offset <= 65536 or offset + 2 * planes > len(self.shared)):
+        raise ValueError('Invalid shared NV12 packet layout')
+      self.frame_offset, self.size = offset, planes
+      ready = ready['views']
+    self.views = dict.fromkeys(ready)
+
+  def _check_watchdog_exit(self):
+    if self.process is None:
+      return
+    status = self.process.poll()
+    # Pipe closure may race waitpid. Never delay fallback to wait for exit.
+    if self.usbgpu and status in (None, 78) and (reason := watchdog_reason(self.process.pid)):
+      raise RuntimeError(f'Chestnut power watchdog stopped worker ({reason})')
+    if status == 78:
+      raise RuntimeError('Chestnut power watchdog stopped worker')
+
+  def _send(self, request):
+    try:
+      self.connection.send(request)
+    except ConnectionError:
+      # The worker may have exited in the idle interval between frames.
+      self._check_watchdog_exit()
+      raise
 
   def receive(self, timeout):
     try:
@@ -140,15 +163,18 @@ class SunnyModelState:
     except queue.Empty:
       raise TimeoutError('sunnypilot model response timed out') from None
     if not ok:
-      if str(result).startswith('sunnypilot worker response failed:') and self.process is not None and self.process.poll() == 78:
-        raise RuntimeError('Chestnut power watchdog stopped worker')
+      if str(result).startswith('sunnypilot worker response failed:'):
+        self._check_watchdog_exit()
       raise RuntimeError(result)
     return result
 
   def reset(self):
-    self.connection.send('reset')
+    if self.drain_deadline is not None:
+      self.receive(max(0., self.drain_deadline - time.monotonic()))
+      self.drain_deadline = None
+    self._send('reset')
     self.receive(2)
-    if self.sampled_camera or self.frame_offset:
+    if self.sampled_camera or self.key in op10.MODELS:
       self.waiting_for_tw_projection = True
       self.projection_start = None
 
@@ -173,13 +199,16 @@ class SunnyModelState:
           return None  # The worker still owns both shared camera buffers.
         self.drain_deadline = None
         prepare_only = True  # Advance history on the current cameras before publishing.
+      # The non-packed worker may require the original slot spacing even
+      # when its sampler/warp reads only the aligned Y and UV planes.
+      count = self.copy_bytes or self.size
       for i, key in enumerate(self.vision_input_names):
         buf = bufs[key]
         if (buf.width, buf.height) != self.dims or buf.stride != self.stride or buf.uv_offset != self.uv_offset:
           raise ValueError('Unexpected NV12 camera layout')
-        data = np.frombuffer(buf.data, np.uint8, count=self.size)
-        np.frombuffer(self.shared, np.uint8, self.size, self.frame_offset + i * self.size)[:] = data
-      self.connection.send((transforms, inputs))
+        data = np.frombuffer(buf.data, np.uint8, count=count)
+        np.frombuffer(self.shared, np.uint8, count, self.frame_offset + i * self.size)[:] = data
+      self._send((transforms, inputs))
       try:
         if started is None:
           result = self.receive(INFERENCE_TIMEOUT)

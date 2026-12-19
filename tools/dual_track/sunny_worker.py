@@ -28,7 +28,7 @@ def load_engine(key, w, h, validate_device=None):
     from openpilot.selfdrive.modeld.egpu_power_guard import configure_etcw_load, configure_guarded_load
     claim_gpu_owner()
     if library.is_etcw(key) and device_inference.C4:
-      cap, supply = configure_etcw_load()
+      cap, supply = configure_etcw_load(lat2v3=key == library.LAT2V_3)
     else:
       cap, supply = configure_guarded_load(), None
   sys.path.insert(0, str(library.runtime()))
@@ -49,6 +49,9 @@ def load_engine(key, w, h, validate_device=None):
     if (usb() if callable(usb) else usb) is not True:
       raise RuntimeError('USB AMD backend required')
     guard = attach(Device['AMD'], cap, expected_direct=supply)
+    if supply is not None:
+      from openpilot.selfdrive.modeld.egpu_power_guard import limit_etcw_boost
+      limit_etcw_boost(Device['AMD'], guard, key)
   if validate_device is not None:
     validate_device(Device['AMD'])
   device = 'AMD' if big else 'QCOM'

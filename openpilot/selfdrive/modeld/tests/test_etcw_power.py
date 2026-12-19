@@ -97,9 +97,50 @@ def test_guard_before_driver_and_after_checksum(worker, key, supply, monkeypatch
   monkeypatch.setattr(library, 'runtime', lambda: package.parent)
   monkeypatch.setattr(sys, 'path', sys.path.copy())
   monkeypatch.delitem(sys.modules, 'tinygrad', raising=False)
-  with pytest.raises(RuntimeError, match='PPT 100'):
+  with pytest.raises(RuntimeError, match='PPT 74' if key == library.LAT2V_3 else 'PPT 100'):
     worker.load_engine(key, 1344, 760)
   assert events == ['owner', 'owner']
+
+
+@pytest.mark.parametrize('rates,expected', [([500, 3000], 1000), ([500, 900], 900), ([], None), ([1200], None), ([0], None)])
+def test_lat2v3_only_lowers_graphics_ceiling(rates, expected):
+  smu = SimpleNamespace(smu_mod=SimpleNamespace(PPCLK_GFXCLK=2, PPSMC_MSG_SetSoftMaxByFreq=11),
+                        read_clocks=Mock(return_value={2: rates}), _send_msg=Mock())
+  device = SimpleNamespace(arch='gfx1200', iface=SimpleNamespace(dev_impl=SimpleNamespace(smu=smu)))
+  monitor = SimpleNamespace(check=Mock(), cap=74)
+  if expected is None:
+    with pytest.raises(guard.PowerFault):
+      guard.limit_etcw_boost(device, monitor, library.LAT2V_3)
+    smu._send_msg.assert_not_called()
+  else:
+    guard.limit_etcw_boost(device, monitor, library.LAT2V_3)
+    smu._send_msg.assert_called_once_with(11, (2 << 16) | expected, timeout=20)
+    assert monitor.check.call_count == 2
+
+
+@pytest.mark.parametrize('key,direct,apply', [(library.ETCW, guard.Supply.STOCK, True),
+                                              (library.ETCW_CHOICE, guard.Supply.STOCK, True),
+                                              (library.ETCW, 150, False), (library.ETCW_TW, guard.Supply.STOCK, False)])
+def test_stock_etcw_boost_scope(key, direct, apply):
+  smu = SimpleNamespace(smu_mod=SimpleNamespace(PPCLK_GFXCLK=1, PPSMC_MSG_SetSoftMaxByFreq=10),
+                        read_clocks=Mock(return_value={1: [500, 3000]}), _send_msg=Mock())
+  device = SimpleNamespace(arch='gfx1200', iface=SimpleNamespace(dev_impl=SimpleNamespace(smu=smu)))
+  monitor = SimpleNamespace(check=Mock(), cap=100, direct=direct)
+  guard.limit_etcw_boost(device, monitor, key)
+  if apply:
+    smu._send_msg.assert_called_once_with(10, (1 << 16) | 1300, timeout=20)
+  else:
+    smu._send_msg.assert_not_called()
+
+
+def test_fp32_startup_keeps_stock_supply_and_input_trip(supply):
+  cap, profile = guard.configure_etcw_load(lat2v3=True)
+  assert (cap, profile, os.environ['AM_POWER_LIMIT']) == (74, guard.Supply.STOCK, '74')
+  assert guard.board_budget_uw(profile) == 105_000_000
+  with pytest.raises(guard.PowerFault, match='headroom'):
+    guard.BridgeWatchdog(lambda: (12500, 8000, False), profile, clock=lambda: 1)
+  with pytest.raises(guard.PowerFault, match='PPT readback'):
+    guard.PowerGuard(cap, lambda: (12500, 4000, False), lambda: 100, pytest.fail, direct=profile, clock=lambda: 1)
 
 
 def test_trip_and_thermal_derate(supply):
@@ -200,7 +241,8 @@ def test_only_verified_etcw_replay_gets_stock(supply, monkeypatch):
 
 
 @pytest.mark.parametrize('case', ['ok', 'slow', 'spike', 'error', 'missing'])
-def test_lat2v3_admission(case, monkeypatch):
+@pytest.mark.parametrize('key', [library.LAT2V_3, library.ETCW])
+def test_etcw_admission(case, monkeypatch, key):
   import numpy as np
   durations = [.06 if case == 'slow' else .03] * 20
   if case == 'spike':
@@ -211,11 +253,11 @@ def test_lat2v3_admission(case, monkeypatch):
   device.error_state.host.view.return_value = [int(case == 'error')]
   engine.run.return_value = {} if case == 'missing' else {'action': np.zeros((1, 2))}
   if case == 'ok':
-    sunny_worker.check_lat2v3_cadence(engine, {}, {}, {}, device)
+    sunny_worker.check_etcw_cadence(engine, {}, {}, {}, device, key)
     assert engine.run.call_count == 20
   else:
     with pytest.raises(RuntimeError):
-      sunny_worker.check_lat2v3_cadence(engine, {}, {}, {}, device)
+      sunny_worker.check_etcw_cadence(engine, {}, {}, {}, device, key)
 
 
 def test_lat2v3_self_check_precedes_fusion(monkeypatch):

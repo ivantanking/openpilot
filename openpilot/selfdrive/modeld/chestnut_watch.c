@@ -30,7 +30,8 @@ int chestnut_status(void *handle, uint8_t type, uint8_t request, uint16_t value,
 }
 
 static pthread_mutex_t mutex = PTHREAD_MUTEX_INITIALIZER;
-static pthread_cond_t changed;
+static pthread_cond_t changed, wake_monitor, sampled;
+static int early;
 static int64_t stamp, deadline;
 static int voltage, current, lock_fd;
 static void *bridge;
@@ -45,8 +46,18 @@ static int64_t now_ns(void) {
 }
 
 static void stop_worker(const char *reason, int64_t elapsed) {
-  int fd = open(trip_path, O_CREAT | O_WRONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK, 0600);
-  if (fd >= 0) close(fd);
+  // Latch first, never overwrite an earlier trip. The parent may see EOF
+  // before waitpid reports the exit status. Bind the evidence to this worker.
+  int fd = open(trip_path, O_CREAT | O_EXCL | O_WRONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK, 0600);
+  if (fd >= 0) {
+    char detail[64];
+    int size = snprintf(detail, sizeof(detail), "%ld:%s", (long)getpid(), reason);
+    if (size > 0 && (size_t)size < sizeof(detail)) {
+      ssize_t written = write(fd, detail, size);
+      (void)written;  // Best effort. An empty latch still stops the worker.
+    }
+    close(fd);
+  }
   dprintf(2, "Chestnut watchdog: %s (%lld us)\n", reason, (long long)(elapsed / 1000));
   _exit(78);
 }
@@ -96,13 +107,35 @@ static const char *poll_bridge(int64_t *elapsed) {
   int64_t limit = start + timeout_ms * 1000000LL;
   if (stamp && stamp + gap_ms * 1000000LL < limit) limit = stamp + gap_ms * 1000000LL;
   arm(limit);
-  if (flock(lock_fd, LOCK_EX | LOCK_NB)) return "bus busy";
+  // Bulk transfers briefly own the same bus. Allow at most 1 ms of the
+  // already armed sample budget for contention. Never spin at RT priority,
+  // block in flock, extend the deadline, or reuse the previous measurement.
+  int64_t lock_limit = limit;
+  while (flock(lock_fd, LOCK_EX | LOCK_NB)) {
+    if (errno != EWOULDBLOCK && errno != EINTR) return "bus lock";
+    if (start + 1000000LL < lock_limit) lock_limit = start + 1000000LL;
+    int64_t now = now_ns();
+    *elapsed = now - start;
+    if (now < start || now + 50000LL >= lock_limit) return "bus busy";
+    struct timespec pause = {0, 50000};
+    int rc = clock_nanosleep(CLOCK_MONOTONIC, 0, &pause, NULL);
+    if (rc && rc != EINTR) return "clock failure";
+    now = now_ns();
+    *elapsed = now - start;
+    if (now < start || now >= lock_limit) return "bus busy";
+  }
+  int64_t acquired = now_ns();
+  if (acquired < start || acquired >= lock_limit) {
+    *elapsed = acquired - start;
+    if (flock(lock_fd, LOCK_UN)) return "bus unlock";
+    return acquired < start || acquired >= limit ? "late sample" : "bus busy";
+  }
   int n = transfer(bridge, 0xc0, 0xc0, 0, 0, data, sizeof(data), timeout_ms);
   if (flock(lock_fd, LOCK_UN)) return "bus unlock";
   int64_t end = now_ns();
   *elapsed = end - start;
   if (n < 5 || n > 8) return "USB status";
-  if (start < 0 || end < start || *elapsed > timeout_ms * 1000000LL) return "late sample";
+  if (end < acquired || *elapsed >= timeout_ms * 1000000LL) return "late sample";
   if (stamp && (start < stamp || end - stamp >= gap_ms * 1000000LL)) return "sample gap";
   if (!access(trip_path, F_OK) || errno != ENOENT) return "latched";
   int mv = data[0] | (data[1] << 8);
@@ -113,6 +146,8 @@ static const char *poll_bridge(int64_t *elapsed) {
   deadline = start + gap_ms * 1000000LL;
   pthread_cond_signal(&changed);
   stamp = start;
+  early = 0;
+  pthread_cond_broadcast(&sampled);
   voltage = mv;
   current = ma;
   pthread_mutex_unlock(&mutex);
@@ -126,10 +161,40 @@ static void *monitor(void *unused) {
     int64_t elapsed = 0;
     const char *reason = poll_bridge(&elapsed);
     if (reason) stop_worker(reason, elapsed);
-    struct timespec delay = {0, 20000000};
-    nanosleep(&delay, NULL);
+    // A frame may advance the next poll. It can never postpone a poll or
+    // change the independent supervisor's transfer/dead-man deadlines.
+    pthread_mutex_lock(&mutex);
+    int64_t next = stamp + 20000000LL;
+    struct timespec until = {next / 1000000000, next % 1000000000};
+    while (!early) {
+      int rc = pthread_cond_timedwait(&wake_monitor, &mutex, &until);
+      if (rc == ETIMEDOUT) break;
+      if (rc) stop_worker("poll clock", rc);
+    }
+    pthread_mutex_unlock(&mutex);
   }
   return NULL;
+}
+
+// Advance EP0 status ahead of a bulk upload. Only the monitor may touch
+// the bridge. A poll in progress also satisfies the request on completion.
+int chestnut_before_upload(void) {
+  pthread_mutex_lock(&mutex);
+  int64_t now = now_ns(), previous = stamp;
+  if (!previous || now < previous || now - previous >= gap_ms * 1000000LL) stop_worker("stale before upload", 0);
+  if (now - previous >= 2000000LL) {
+    early = 1;
+    pthread_cond_signal(&wake_monitor);
+    int64_t end = now + timeout_ms * 1000000LL;
+    struct timespec until = {end / 1000000000, end % 1000000000};
+    while (stamp == previous) {
+      int rc = pthread_cond_timedwait(&sampled, &mutex, &until);
+      if (rc == ETIMEDOUT && stamp == previous) stop_worker("pre-upload timeout", now_ns() - now);
+      if (rc && rc != ETIMEDOUT) stop_worker("upload clock", rc);
+    }
+  }
+  pthread_mutex_unlock(&mutex);
+  return 1;
 }
 
 int chestnut_latest(int *mv, int *ma) {
@@ -140,6 +205,14 @@ int chestnut_latest(int *mv, int *ma) {
   pthread_mutex_unlock(&mutex);
   int64_t now = now_ns();
   return !start ? 0 : (now >= start && now - start < gap_ms * 1000000LL ? 1 : -1);
+}
+
+// The host reads a cached sample, never the USB bus. Keep both the latch
+// lookup and the age check inside the same bounded native call. Fail closed
+// on any filesystem error other than an absent trip marker.
+int chestnut_checked_latest(int *mv, int *ma) {
+  if (!trip_path || !access(trip_path, F_OK) || errno != ENOENT) return -1;
+  return chestnut_latest(mv, ma);
 }
 
 int chestnut_start(void *handle, transfer_fn fn, const char *bus, const char *trip,
@@ -158,6 +231,7 @@ int chestnut_start(void *handle, transfer_fn fn, const char *bus, const char *tr
   gap_ms = gap;
   pthread_condattr_t attr;
   if (pthread_condattr_init(&attr) || pthread_condattr_setclock(&attr, CLOCK_MONOTONIC) ||
+      pthread_cond_init(&wake_monitor, &attr) || pthread_cond_init(&sampled, &attr) ||
       pthread_cond_init(&changed, &attr)) return -1;
   pthread_condattr_destroy(&attr);
   deadline = now_ns() + gap_ms * 1000000LL;

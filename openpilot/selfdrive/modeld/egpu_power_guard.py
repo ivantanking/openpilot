@@ -228,16 +228,18 @@ def configure_springbok_load():
   return _configure_stock_load('Springbok')
 
 
-def configure_etcw_load():
+def configure_etcw_load(*, lat2v3=False):
   """Only ETCW workers use this path. Generic diagnostics still require a confirmed supply."""
-  return _configure_stock_load('ETCW')
+  # lat2v-3 runs the FP32 reference graph before the live warp. Leave
+  # input headroom from the first submit, before the first SMU refresh.
+  return _configure_stock_load('ETCW', ceiling=74 if lat2v3 else Supply.STOCK.value)
 
 
-def _configure_stock_load(model):
+def _configure_stock_load(model, *, ceiling=Supply.STOCK.value):
   if not policy.C4:
     raise PowerFault(f'{model} requires C4 Chestnut')
   direct = preflight(allow_stock=True)
-  cap = min(Supply.STOCK.value, _ppt(direct))
+  cap = min(ceiling, Supply.STOCK.value, _ppt(direct))
   if not cap or 'AM_PERF_LEVEL' in os.environ or os.environ.get('AM_POWER_LIMIT', str(cap)) != str(cap):
     raise PowerFault(f'conflicting {model} power profile')
   os.environ.setdefault('AM_POWER_LIMIT', str(cap))
@@ -349,9 +351,18 @@ class NativeBridgeWatchdog:
   def __init__(self, usb, link, direct):
     from openpilot.common.usbgpu_bus_lock import USBGPU_BUS_LOCK_PATH
     self.usb = usb
+    # CDLL and Path.exists both release the GIL. Reacquiring it after a
+    # Python timeslice can exhaust the 5 ms deadline even for a cached read.
+    # Only the snapshot reader holds the GIL. USB polling stays on its native thread.
     self.lib = ctypes.CDLL(str(Path(__file__).with_name('libchestnut_watch.so')))
     self.lib.chestnut_start.argtypes = [ctypes.c_void_p, ctypes.c_void_p, ctypes.c_char_p, ctypes.c_char_p] + [ctypes.c_int]*4
-    self.lib.chestnut_latest.argtypes = [ctypes.POINTER(ctypes.c_int)]*2
+    reader = ctypes.PYFUNCTYPE(ctypes.c_int, ctypes.POINTER(ctypes.c_int), ctypes.POINTER(ctypes.c_int))
+    # CDLL releases the GIL while waiting for the native USB monitor.
+    self.before_upload = getattr(self.lib, 'chestnut_before_upload', None)
+    self._checked = hasattr(self.lib, 'chestnut_checked_latest')
+    self._snapshot = reader(('chestnut_checked_latest' if self._checked else 'chestnut_latest', self.lib))
+    self._mv, self._ma = ctypes.c_int(), ctypes.c_int()
+    self._args = ctypes.byref(self._mv), ctypes.byref(self._ma)
     if self.lib.chestnut_start(owner_usb_fd(link), self.lib.chestnut_status, os.fsencode(USBGPU_BUS_LOCK_PATH), os.fsencode(TRIP),
                                MIN_MV, board_budget_uw(direct) - 5_000_000, SAMPLE_TIMEOUT_MS, round(MAX_GAP*1000)):
       raise PowerFault('native watchdog unavailable')
@@ -362,19 +373,21 @@ class NativeBridgeWatchdog:
       time.sleep(.0005)
 
   def _read(self):
-    mv, ma = ctypes.c_int(), ctypes.c_int()
-    status = self.lib.chestnut_latest(ctypes.byref(mv), ctypes.byref(ma))
-    return (mv.value, ma.value, False) if status == 1 else None
+    status = self._snapshot(*self._args)
+    return (self._mv.value, self._ma.value, False) if status == 1 else None
 
   def latest(self):
     sample = self._read()
-    if sample is None or TRIP.exists():
+    # Older libraries lack the native latch lookup. Retain the original check.
+    if sample is None or (not self._checked and TRIP.exists()):
       raise PowerFault('stale bridge watchdog')
     return sample
 
 
 class PowerGuard:
   """A trip is terminal for this worker. Only a new verified startup can re-arm it."""
+  before_upload = None
+
   def __init__(self, cap, sample, read_cap, lower_cap, clock=time.monotonic, *, metrics=None, rating=None, meter=socket_sample, direct=None):
     self.direct = direct
     limit = MAX_PPT_W if direct is None else _ppt(direct)
@@ -407,8 +420,9 @@ class PowerGuard:
       start = self.clock()
       mv, ma, fault = self.sample()
       power = bridge_power_uw(mv, ma, fault, direct=self.direct)
-      if not 0 <= self.clock() - start <= SAMPLE_TIMEOUT_MS / 1000:
-        raise PowerFault('late voltage sample')
+      sample_elapsed = self.clock() - start
+      if not 0 <= sample_elapsed <= SAMPLE_TIMEOUT_MS / 1000:
+        raise PowerFault(f'late voltage sample ({sample_elapsed*1000:.3f} ms)')
       derate = power >= (DERATE_UW if self.direct is None else board_budget_uw(self.direct) - 10_000_000)
       socket = {}
       reading = None
@@ -454,6 +468,32 @@ class PowerGuard:
       raise PowerFault('monitor unavailable') from exc
 
 
+def limit_etcw_boost(device, guard, key):
+  """Bound short graphics bursts while the SMU's average PPT controller catches up."""
+  from openpilot.common import sunny_models as library
+  if key == library.LAT2V_3:
+    limit, ppt = 1000, 74
+  elif key in (library.ETCW, library.ETCW_CHOICE) and guard.direct is Supply.STOCK:
+    limit, ppt = 1300, Supply.STOCK.value
+  else:
+    return
+  guard.check()
+  if device.arch != 'gfx1200' or guard.cap > ppt:
+    raise PowerFault('unexpected ETCW power profile')
+  smu = device.iface.dev_impl.smu
+  clk = smu.smu_mod.PPCLK_GFXCLK
+  # Same GFXCLK soft maximum as the pinned AM_SMU.set_clocks, lowering
+  # only the auto ceiling. Leave all minimums and other domains alone.
+  rates = smu.read_clocks((clk,)).get(clk, [])
+  if not rates or not all(type(v) is int and 0 < v < 0xffff for v in rates) or min(rates) > limit:
+    raise PowerFault('unsupported GFXCLK range')
+  ceiling = min(limit, max(rates))
+  smu._send_msg(smu.smu_mod.PPSMC_MSG_SetSoftMaxByFreq, (clk << 16) | ceiling, timeout=20)
+  guard.check()
+  from openpilot.selfdrive.modeld.egpu_events import log_event
+  log_event('etcw_boost', model=key, gfxclk_max_mhz=ceiling, ppt_w=guard.cap)
+
+
 def attach(device, cap, *, expected_direct=None):
   """Reuse the owner's custom bridge handle. Never open a second PCIe or pyusb session."""
   from openpilot.common.usbgpu_bus_lock import usbgpu_bus_lock
@@ -494,6 +534,8 @@ def attach(device, cap, *, expected_direct=None):
         raise PowerFault('lost USB bridge')
       monitor = NativeBridgeWatchdog(usb, link, direct) if expected_direct is not None else BridgeWatchdog(sample, direct)
       guard = PowerGuard(cap, monitor.latest, read_cap, lower_cap, metrics=lambda: smu_metrics(smu), direct=direct)
+      if expected_direct is not None:
+        guard.before_upload = monitor.before_upload
       guard.link_mbps = link.speed_mbps
       if expected_direct is None:
         threading.Thread(target=monitor.run, name='chestnut-power', daemon=True).start()
