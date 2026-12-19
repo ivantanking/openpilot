@@ -86,6 +86,32 @@ def pair():
     assert not reader.is_alive()
 
 
+def test_slot_sequence_survives_prepare_and_reset_and_rejects_duplicate(pair):
+  import tempfile
+  import numpy as np
+  from openpilot.selfdrive.modeld.egpu_output_slot import CAPACITY, OutputSlot, describe
+  model, peer, frame = pair
+  source = {'action': np.array([[.1, .25]], dtype=np.float32)}
+  with tempfile.TemporaryFile() as f:
+    f.truncate(CAPACITY)
+    tx = OutputSlot(f.fileno(), describe(source), writer=True)
+    model.output_slot = OutputSlot(f.fileno(), describe(source), writer=False)
+    peer.send((True, tx.send(source)))
+    assert frame(1, prepare=True) is None
+    assert peer.recv() == ({}, {})
+    peer.send((True, None))
+    model.reset()
+    assert peer.recv() == 'reset'
+    peer.send((True, tx.send(source)))
+    np.testing.assert_array_equal(frame(2)['action'], source['action'])
+    assert peer.recv() == ({}, {})
+    peer.send((True, 2))
+    with pytest.raises(RuntimeError, match='sequence'):
+      frame(3)
+    assert model.output_slot is None and model.shared is None
+    tx.close()
+
+
 def test_two_plane_copy_preserves_slot_spacing(pair):
   model, peer, _ = pair
   model._accept_layout({'views': ['nav_map'], 'plane_bytes': 3}, 3)
@@ -194,7 +220,7 @@ def test_watchdog_exit_is_distinct_from_a_corrupt_response(pair):
 
 @pytest.mark.skipif(os.name != 'posix', reason='Linux Chestnut watchdog')
 @pytest.mark.parametrize('pid,status,expected', [
-  (170, None, 'watchdog_bus_busy'), (170, 78, 'watchdog_bus_busy'),
+  (170, None, 'watchdog_bus_busy'), (170, 78, 'watchdog_bus_busy'), (170, 0, 'watchdog_bus_busy'),
   (171, 78, 'power_watchdog'), (171, None, 'worker_connection'), (170, 1, 'worker_connection'),
 ])
 def test_watchdog_eof_race(pair, tmp_path, monkeypatch, pid, status, expected):

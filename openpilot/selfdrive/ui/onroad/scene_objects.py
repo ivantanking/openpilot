@@ -151,9 +151,13 @@ def positioned_objects(packet, positions_only=False):
   return objects
 
 
-def display_objects(packet, now, boot):
+def display_objects(packet, now, boot, surface=None):
   """Join late CPU results only to their own exposure, never the cluster or CAN."""
   objects = positioned_objects(packet)
+  if packet.get('depthPairs'):
+    from openpilot.selfdrive.ui.onroad.scene_depth import refine_display
+    from openpilot.selfdrive.ui.onroad.scene_occupancy import read_surface
+    objects = refine_display(objects, packet, surface if surface is not None else read_surface(now))
   if not packet.get('previewLenses') or len(objects) >= 24:
     return objects
   from openpilot.selfdrive.ui.onroad.scene_yolo_preview import MAX_PACKET_BYTES, PACKET as preview_path
@@ -253,7 +257,7 @@ def cockpit_classifications(now, *, with_stamp=False):
   return ([], 0, [], 0, None) if with_stamp else ([], 0, [], 0)
 
 
-def read_scene(now, *, positions_only=False, include_signals=False, with_stamp=False):
+def read_scene(now, *, positions_only=False, include_signals=False, with_stamp=False, surface=None):
   empty = ((), (), (), ()) if include_signals else ((), (), ())
   if with_stamp:
     empty = (*empty, None)
@@ -273,7 +277,7 @@ def read_scene(now, *, positions_only=False, include_signals=False, with_stamp=F
       return empty
     if not positions_only:
       apply_results(packet, now, boot)
-    objects = positioned_objects(packet, True) if positions_only else display_objects(packet, now, boot)
+    objects = positioned_objects(packet, True) if positions_only else display_objects(packet, now, boot, surface)
     arms = tuple(tuple((x,z) for x,z in line) for line in packet.get('junction', [])[:8]
                  if 2 <= len(line) <= 16 and all(math.isfinite(x) and math.isfinite(z) and abs(x)<75 and abs(z)<110 for x,z in line))
     unplaced = tuple((kind, count) for kind, count in packet.get('unplaced', {}).items()
@@ -365,7 +369,7 @@ class Lens:
     self.tracker = SceneMotion()
     self.flow = CrossingFlow()
 
-  def capture(self, sm, occupancy, *, signal_only=False):
+  def capture(self, sm, occupancy, *, signal_only=False, depth_only=False):
     client = self.client
     if not client.is_connected():
       if time.monotonic() < self.next_connect:
@@ -385,11 +389,6 @@ class Lens:
     sm.update(0)
     size = (buf.width, buf.height)
     inverse, calib, focal = camera_geometry(sm, self.name, size, frame, boot_eof)
-    if self.name == 'road' and not signal_only:
-      if inverse is None:
-        occupancy.invalidate()
-      else:
-        occupancy.offer(buf, stamp, boot_eof, inverse, calib[-1], focal, resized_bgr)
     ego = None
     cs, pose = sm['carState'], sm['livePose']
     car_fresh = sm.valid['carState'] and sm.alive['carState'] and abs(stamp - sm.logMonoTime['carState']*1e-9) < .15 and cs.canValid
@@ -398,6 +397,13 @@ class Lens:
         and (cs.gearShifter == 'drive' or (cs.standstill and abs(cs.vEgo) < .1))
         and pose.inputsOK and pose.sensorsOK and pose.posenetOK and pose.angularVelocityDevice.valid):
       ego = cs.vEgo, pose.angularVelocityDevice.z
+    if self.name == 'road' and not signal_only:
+      if inverse is None:
+        occupancy.invalidate()
+      elif depth_only or not getattr(occupancy, 'between_detections', False):
+        occupancy.offer(buf, stamp, boot_eof, inverse, calib[-1], focal, resized_bgr, frame_id=frame, motion=ego)
+    if depth_only:
+      return None
     image = resized_bgr(buf, *preview_size(*size))
     source = CameraPixels.capture(buf, frame, boot_eof) if not signal_only and self.subtypes and not self.subtypes.disabled else None
     if buf.frame_id != frame:
@@ -490,6 +496,7 @@ def combine(observations):
   primary = current[0][1]
   objects = list(primary)
   secondary_targets = {}
+  depth_pairs = []
   unplaced = dict(current[0][2])
   if len(current) == 2:
     from openpilot.selfdrive.ui.onroad.scene_motion import compatible_kind
@@ -518,6 +525,9 @@ def combine(observations):
         unique = len(close) == 1 and sum(same_position(other, primary[index]) for other in secondary) == 1
         if unique:
           secondary_targets[j] = index
+          from openpilot.selfdrive.ui.onroad.scene_depth import paired_hint
+          if index < 24 and (hint := paired_hint(current[0][0], current[1][0], primary[index], item)):
+            depth_pairs.append([index, *hint])
         if wide_heading is not None and unique:
           road_heading = primary[index][3]
           if road_heading is None:
@@ -532,6 +542,8 @@ def combine(observations):
   oldest = min((o[0] for o in current), key=lambda f: f.boot_eof)
   packet = {'frame': oldest.frame, 'eof': round(oldest.stamp*1e9), 'bootEof': oldest.boot_eof,
             'sources': {f.name: [f.frame, f.boot_eof] for f, _, _ in current}, 'objects': objects[:24], 'unplaced': unplaced}
+  if depth_pairs:
+    packet['depthPairs'] = depth_pairs
   requested = [f.name for f, _, _ in current if getattr(f, 'preview_requested', False)]
   if requested:
     packet['previewLenses'] = requested
@@ -587,6 +599,10 @@ class SceneCpuBudget:
     self.compact = compact
     self.resume_after = 0.
 
+  def spare(self, usage, sample_time, now):
+    return bool(self.cores and max(self.cores) < len(usage) and 0 <= now-sample_time < 1.5
+                and sum(100-usage[c] for c in self.cores) > 50)
+
   def available(self, usage, sample_time, now):
     # hardwared samples CPU at 2 Hz. Check the cores this worker can actually use.
     if not self.cores or max(self.cores) >= len(usage) or not 0 <= now - sample_time < 1.5:
@@ -617,15 +633,18 @@ def main():
   from openpilot.selfdrive.ui.onroad.scene_occupancy import SceneOccupancy
   from openpilot.system.hardware import HARDWARE
 
+  from openpilot.selfdrive.modeld.compute_coordinator import SceneAdmission
+  admission = SceneAdmission()
   os.nice(15)
-  cores = os.sched_getaffinity(0) & {0, 1, 2, 3}
+  available_cores = os.sched_getaffinity(0)
+  cores = available_cores & {0, 1, 2, 3}
   if cores:
     os.sched_setaffinity(0, cores)
   cv2.setNumThreads(1)
   device_type = HARDWARE.get_device_type()
   compact = device_type == 'mici'
   budget = SceneCpuBudget(cores or os.sched_getaffinity(0), compact=compact) if device_type in ('tizi', 'mici') else None
-  detector, subtypes, junction, occupancy = create_detector(compact=compact), AsyncBodies(), JunctionView(), SceneOccupancy()
+  detector, subtypes, junction, occupancy = create_detector(compact=compact), AsyncBodies(), JunctionView(), SceneOccupancy(idle_cores=available_cores if compact else ())
   services = ['liveCalibration', 'deviceState', 'roadCameraState', 'wideRoadCameraState',
               'carState', 'livePose', 'gpsLocation', 'gpsLocationExternal']
   watch_model = compact
@@ -662,9 +681,27 @@ def main():
         except KjException:
           pass
     occupancy.poll(started)
+    if compact and occupancy.enabled:
+      sm.update(0)
+      primary = sm['modelV2'] if sm.valid['modelV2'] and sm.alive['modelV2'] else None
+      occupancy.admitted = admission.update(time.monotonic(), sm.logMonoTime['modelV2'] * 1e-9, primary)
+      if not occupancy.admitted:
+        occupancy.invalidate()
+    # A slow detector already has a cooldown. Sample a new ROAD frame in
+    # that quiet interval instead of competing for CPU on the same image.
+    if (compact and occupancy.between_detections and occupancy.enabled and occupancy.admitted
+        and occupancy.job is None and started >= occupancy.next_frame
+        and budget is not None and budget.resume_after > started
+        and sm.valid['deviceState'] and budget.spare(sm['deviceState'].cpuUsagePercent,
+                                                   sm.logMonoTime['deviceState'] * 1e-9, time.monotonic())):
+      lenses[0].capture(sm, occupancy, depth_only=True)
     observations = []
+    paired_wide = None
     backends = {}
     for _ in lenses:
+      if (compact and occupancy.between_detections and occupancy.enabled and occupancy.admitted
+          and occupancy.job is not None and not occupancy.job.done() and started < occupancy.yield_until):
+        break
       if budget is not None:
         sm.update(0)
         if preview is not None and preview.pool is not None:
@@ -674,14 +711,19 @@ def main():
           break
       lens = lenses[next_lens]
       next_lens = (next_lens + 1) % len(lenses)
-      # Acquire at dispatch. A slow ROAD inference must not age the WIDE
-      # image in a queue. combine() still pairs exposures within 80 ms.
-      frame = lens.capture(sm, occupancy)
+      # Only a newly admitted depth job gets a simultaneous WIDE snapshot. Never carry it into the next cycle.
+      job = occupancy.job
+      if paired_wide is not None and lens.name == 'wide' and 0 <= camera_clock() - paired_wide.boot_eof*1e-9 < .20:
+        frame = paired_wide
+      else:
+        frame = lens.capture(sm, occupancy)
       if frame is None:
         continue
       if camera_clock() - frame.boot_eof * 1e-9 >= .65:
         del frame
         continue
+      if compact and not observations and frame.name == 'road' and occupancy.job is not job:
+        paired_wide = lenses[1].capture(sm, occupancy)
       paint_model = sm['modelV2'] if compact and frame.name == 'road' and sm.valid['modelV2'] and sm.alive['modelV2'] else None
       if (watch_model and cores and sm.valid['modelV2'] and sm.alive['modelV2']
           and sm['modelV2'].visionCompute == 'usbGpu' and sm['modelV2'].actionModelSource == 'usbGpu'):
@@ -697,7 +739,10 @@ def main():
       observations.append((frame, tracks, unplaced))
       backends[frame.name] = getattr(detector, 'last_backend', 'unknown')
       if budget is not None:
-        budget.completed(backends[frame.name], inference_start, time.monotonic())
+        finished = time.monotonic()
+        budget.completed(backends[frame.name], inference_start, finished)
+        if compact:
+          occupancy.between_detections = budget.resume_after > finished
       detector_pub.send('sceneDetectorFrame', detector_observation(frame, backends[frame.name], len(tracks)))
       packet = combine(observations)
       packet['detectorBackends'] = {name: backends[name] for name in packet['sources']}
