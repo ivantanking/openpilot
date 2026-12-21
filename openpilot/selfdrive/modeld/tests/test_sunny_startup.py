@@ -259,7 +259,7 @@ def test_internal_model_never_uses_startup_grace(pair):
   assert model.connection is None
 
 
-@pytest.mark.parametrize('elapsed,late', [(.034, False), (.036, True)])
+@pytest.mark.parametrize('elapsed,late', [(.034, False), (.049, False), (.050, True), (.051, True)])
 def test_springbok_budget_includes_ipc_and_first_frame(pair, monkeypatch, elapsed, late):
   model, peer, frame = pair
   model.springbok, model.startup_grace_available = True, False
@@ -267,12 +267,29 @@ def test_springbok_budget_includes_ipc_and_first_frame(pair, monkeypatch, elapse
   monkeypatch.setattr(runner, 'time', SimpleNamespace(monotonic=lambda: next(now)))
 
   def result(timeout):
-    assert timeout == pytest.approx(.030)
+    assert timeout == pytest.approx(.045)
     return 'fresh'
   model.receive = result
   if late:
-    with pytest.raises(TimeoutError, match='35 ms'):
+    with pytest.raises(TimeoutError, match='one model interval'):
       frame(1)
     assert model.shared is None and model.drain_deadline is None
   else:
     assert frame(1) == 'fresh'
+
+
+@pytest.mark.parametrize('suffix', ['', ' private', 'x' * 200])
+def test_power_timing_passes_only_numeric_stages(pair, monkeypatch, suffix):
+  model, peer, _ = pair
+  model.usbgpu = True
+  model.process = SimpleNamespace(pid=172, poll=lambda: None)
+  monkeypatch.setattr(runner, 'watchdog_reason', lambda pid: 'late check' if pid == 172 else None)
+  detail = 'total_us=36000 sample_us=50 smu_us=20000 derate_us=0 ppt_us=15000'
+  peer.send((False, f'Chestnut interlock: late power check ({detail}{suffix})'))
+  try:
+    with pytest.raises(RuntimeError) as failure:
+      model.receive(1)
+    assert str(failure.value) == 'Chestnut power watchdog stopped worker (late check)' + ('' if suffix else ' ' + detail)
+    assert runner.catalog.failure_code(failure.value) == 'watchdog_late_check'
+  finally:
+    model.process = None

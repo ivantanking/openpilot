@@ -354,3 +354,41 @@ def test_guarded_worker_ppt_is_separate_from_board_budget(monkeypatch):
   monkeypatch.setattr(guard.policy, "direct_rating", lambda: None)
   with pytest.raises(guard.PowerFault):
     guard.configure_guarded_load()
+
+
+@pytest.mark.parametrize('diagnostic', ['available', 'missing', 'throws'])
+def test_late_snapshot_latches_before_diagnostics(tmp_path, monkeypatch, diagnostic):
+  marker = tmp_path / 'trip'
+  monkeypatch.setattr(guard, 'TRIP', marker)
+  times = iter((1., 1.006))
+  calls, logs = [], []
+
+  def snapshot_times():
+    calls.append(marker.read_bytes())
+    if diagnostic == 'throws':
+      raise OSError('unavailable')
+    return 1_000_020_000, 1_005_950_000, 1_005_960_000
+
+  real_write = guard.os.write
+  monkeypatch.setattr(guard.os, 'write', lambda fd, data: logs.append(data) if fd == 2 else real_write(fd, data))
+  with pytest.raises(guard.PowerFault, match='late snapshot check'):
+    guard.PowerGuard(100, lambda: (12500, 2200, False), lambda: 100, pytest.fail, clock=lambda: next(times),
+                     direct=guard.Supply.STOCK, snapshot=True, snapshot_times=None if diagnostic == 'missing' else snapshot_times)
+  assert marker.read_bytes().endswith(b':late snapshot')
+  assert calls == ([] if diagnostic == 'missing' else [marker.read_bytes()])
+  if diagnostic == 'available':
+    assert b'before_us=20 events_us=5930 read_us=10 after_us=40' in logs[0]
+
+
+def test_late_check_preserves_first_latch_and_reports_stage_times(tmp_path, monkeypatch):
+  marker = tmp_path / 'trip'
+  monkeypatch.setattr(guard, 'TRIP', marker)
+  clock = iter((1., 1.001, 1.036))
+  stages = iter((0, 25000000, 26000000, 35000000))
+  monkeypatch.setattr(guard.time, 'monotonic_ns', lambda: next(stages))
+  with pytest.raises(guard.PowerFault, match='total_us=36000 sample_us=1000 smu_us=25000 derate_us=0 ppt_us=9000'):
+    guard.PowerGuard(100, lambda: (12500, 2200, False), lambda: 100, pytest.fail, clock=lambda: next(clock),
+                     direct=guard.Supply.STOCK, snapshot=True, metrics=lambda: (60, 55, 72))
+  assert marker.read_bytes().endswith(b':late check')
+  guard.latch_trip(guard.PowerFault('supply fault'))
+  assert marker.read_bytes().endswith(b':late check')
