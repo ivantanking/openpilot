@@ -1,10 +1,13 @@
-"""Kia HDA2 display-only sector tracking, based on andy741217/opendbc f42dd7b
-and carrotpilot 9eddcaa (radartrack). No scan contact enters RadarData.points.
+"""Kia HDA2 display tracking from andy741217's radartrack branch.
+
+Sector tracking is based on opendbc f42dd7b and the EV6 object list on
+3694d38e. All inferred and decoded rear contacts use displayPoints.
 """
 import binascii
 import math
 import struct
 from collections import deque
+from dataclasses import dataclass
 
 from opendbc.car import structs
 
@@ -15,6 +18,12 @@ SCAN_AGE = 150 * MS
 SCAN_IDS = (2000, 2001)
 OFFSETS = (3, 8, 12, 16, 20, 24, 28)
 SECTORS = {base + group: (side, group) for side, base in enumerate((0x270, 0x288)) for group in range(7)}
+EV6_OBJECT_ADDRS = range(0x279, 0x280)
+OBJECT_AGE = 200 * MS
+OBJECT_HOLD = 1000 * MS
+STOPPED_CONFIRM = 300 * MS
+STOPPED_SPEED = 2.0  # m/s
+REAR_DISPLAY_LIMIT = 24.8  # ADRV rear raw codes 249 and 250 do not locate an object.
 
 
 def is_rear_scan(point):
@@ -26,6 +35,42 @@ def _valid(address, data, size):
     return False
   crc = binascii.crc_hqx(address.to_bytes(2, 'little'), binascii.crc_hqx(data[2:], 0))
   return int.from_bytes(data[:2], 'little') == (crc ^ (0x819d if size == 24 else 0x9f5b))
+
+
+@dataclass(frozen=True)
+class RearObject:
+  identity: int
+  x: float
+  y: float
+  vx: float
+  stamp: int
+
+
+def _decode_object(data, stamp):
+  value = int.from_bytes(data, 'little')
+  if (value >> 64) & 0x7ff == 0x7ff and (value >> 75) & 0x1fff == 0:
+    return None
+
+  def signed(start, width):
+    sign = 1 << (width - 1)
+    raw = (value >> start) & ((sign << 1) - 1)
+    return ((raw ^ sign) - sign) * .1
+
+  return RearObject((value >> 24) & 0x3f, signed(64, 12), signed(76, 11), signed(87, 11), stamp)
+
+
+@dataclass
+class ObjectSelection:
+  target: RearObject
+  confirmed: int
+  challenger: RearObject | None = None
+  challenge_since: int = 0
+  stopped_since: int = 0
+
+
+def _same_object(a, b):
+  # The radar can reuse an ID in another slot or for a different car.
+  return a.identity == b.identity and abs(a.x - b.x) < 2.0 and abs(a.y - b.y) < 1.5
 
 
 def _returns(group):
@@ -163,16 +208,37 @@ class _Side:
 
 
 class RearScanTracker:
-  def __init__(self, acan, ecan, *, ev6=False):
+  def __init__(self, acan, ecan, *, ev6=False, object_list=False):
     self.acan, self.ecan = acan, ecan
     self.ev6 = ev6
+    self.object_list = object_list or ev6
     self.clear()
 
   def clear(self):
     self.sides = [_Side(), _Side()]
     self.bcw = [0, 0]
+    self.bcw_flags = (None, None)
     self.last = self.bcw_time = 0
     self.bcw_counter = None
+    self.objects = {}
+    self.object_scan = ()
+    self.selected_objects = [None, None]
+
+  def _update_objects(self, address, data, stamp):
+    if not _valid(address, data, 24):
+      self.objects.pop(address, None)
+      self.object_scan = ()
+      return
+    previous = self.objects.get(address)
+    if previous is not None and previous[1] == data[2]:
+      return
+    self.objects[address] = stamp, data[2], _decode_object(data, stamp)
+    if not self.ev6 and len(self.objects) == len(EV6_OBJECT_ADDRS):
+      group = tuple(self.objects.values())
+      if all(counter == data[2] and 0 <= stamp - ts <= 25 * MS for ts, counter, _ in group):
+        # Only accept the EV6 layout on another platform after seeing the
+        # complete 24-byte list on its actual ACAN connection.
+        self.object_scan = group
 
   def update(self, packets):
     if not packets:
@@ -189,10 +255,12 @@ class RearScanTracker:
             self.last = t
           elif data[2] != self.bcw_counter:
             self.bcw_counter, self.bcw_time = data[2], t
-            for i, flag in enumerate((data[3] >> 6, data[4] & 3)):
+            self.bcw_flags = (data[3] >> 6, data[4] & 3)
+            for i, flag in enumerate(self.bcw_flags):
               self.bcw[i] = t if flag in (1, 2) else 0
               if flag == 3:
                 self.sides[i] = _Side()
+                self.selected_objects[i] = None
               elif self.ev6 and self.bcw[i]:
                 self.sides[i].confirm_cycle(t)
         elif bus == self.acan and address in SECTORS:
@@ -201,6 +269,56 @@ class RearScanTracker:
             self.sides[side].observe(t, index, data, self.bcw[side], self.ev6)
           else:
             self.sides[side] = _Side()
+        elif self.object_list and bus == self.acan and address in EV6_OBJECT_ADDRS:
+          self._update_objects(address, data, t)
+
+  def _object_point(self, side, speed):
+    now = self.last
+    sign = -1 if side else 1
+    packets = self.objects.values() if self.ev6 else self.object_scan
+    rows = [obj for stamp, _, obj in packets
+            if obj is not None and 0 <= now - stamp < OBJECT_AGE
+            and -25. <= obj.x <= -.3 and 1.5 <= sign * obj.y <= 5.0 and obj.vx >= -3.0]
+    held = self.selected_objects[side]
+    matching = [obj for obj in rows if held is not None and _same_object(obj, held.target)]
+    same = min(matching, key=lambda obj: abs(obj.x - held.target.x), default=None)
+    bcw = self.bcw[side]
+    confirmed_now = bcw and 0 <= now - bcw < SCAN_AGE
+    if not rows:
+      self.selected_objects[side] = None
+      return None
+
+    best = max(rows, key=lambda obj: obj.x)
+    confirmed_recently = same is not None and 0 < held.confirmed <= now < held.confirmed + OBJECT_HOLD
+    if (not confirmed_now and abs(speed) < STOPPED_SPEED and self.bcw_flags[side] == 0
+        and 0 <= now - self.bcw_time < SCAN_AGE):
+      # Only advance confirmation with new object measurements. A cached
+      # position or a slot ID reused after a gap cannot establish a track.
+      continuous = same is not None and 0 <= same.stamp - held.target.stamp < OBJECT_AGE
+      target = same if continuous else best
+      since = held.stopped_since if continuous and held.stopped_since else target.stamp
+      selection = ObjectSelection(target, held.confirmed if continuous else 0, stopped_since=since)
+      self.selected_objects[side] = selection
+      if not (continuous and confirmed_recently) and target.stamp - since < STOPPED_CONFIRM:
+        return None
+    elif confirmed_now or confirmed_recently:
+      selection = ObjectSelection(best, bcw)
+      if same is not None:
+        selection = ObjectSelection(same, bcw if confirmed_now else held.confirmed)
+        if confirmed_now and best.x - same.x > 2.0:
+          since = held.challenge_since if held.challenger is not None and _same_object(best, held.challenger) else now
+          if now - since >= 200 * MS:
+            selection.target = best
+          else:
+            selection.challenger, selection.challenge_since = best, since
+    else:
+      self.selected_objects[side] = None
+      return None
+    self.selected_objects[side] = selection
+    obj = selection.target
+    return structs.RadarData.RadarPoint(trackId=SCAN_IDS[side], radarSource='corner430', measured=True,
+                                        dRel=obj.x, yRel=obj.y, vRel=obj.vx, vLead=speed + obj.vx,
+                                        aRel=math.nan, yvRel=math.nan)
 
   def publish(self, result, speed):
     if any(result.errors.to_dict().values()):
@@ -208,7 +326,12 @@ class RearScanTracker:
       return
     if not self.bcw_time:
       return
-    scans = [p for i, side in enumerate(self.sides) if (p := side.point(self.last, i, speed)) is not None]
+    scans = []
+    for i, side in enumerate(self.sides):
+      obj = self._object_point(i, speed) if self.object_list else None
+      point = obj if obj is not None else side.point(self.last, i, speed)
+      if point is not None:
+        scans.append(point)
     if not scans:
       return
     stamp = result.cornerScanMonoTime
