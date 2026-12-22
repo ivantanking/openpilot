@@ -3,14 +3,15 @@ from bisect import bisect_right
 from itertools import chain, islice
 from math import isfinite
 
-from opendbc.car.hyundai.cluster_radar import fresh_corner_scan, healthy_radar
-from opendbc.car.hyundai.values import CAR, HyundaiFlags, has_hda2_cluster
+from opendbc.car.hyundai.cluster_radar import DisplayCornerReceiver, fresh_corner_scan, healthy_radar
+from opendbc.car.hyundai.rear_scan import SCAN_IDS, is_rear_scan
+from opendbc.car.hyundai.values import CAR, HyundaiExtFlags, HyundaiFlags, kia_hda2
 from openpilot.common.params import UnknownKeyName
 from openpilot.selfdrive.ui.driving_intent import corner_observations
 
 
 def enabled(cp, params):
-  has_display_route = cp.flags & HyundaiFlags.CAMERA_SCC or (cp.carFingerprint == CAR.KIA_EV6 and has_hda2_cluster(cp))
+  has_display_route = cp.flags & (HyundaiFlags.CAMERA_SCC | HyundaiFlags.CANFD_HDA2)
   if (cp.passive or not cp.openpilotLongitudinalControl or cp.brand != 'hyundai' or not cp.carFingerprint.startswith('KIA_')
       or not cp.flags & HyundaiFlags.CANFD or not has_display_route):
     return False
@@ -18,6 +19,24 @@ def enabled(cp, params):
     return params.get('KiaClusterSceneObjects', return_default=True)
   except UnknownKeyName:
     return False
+
+
+def auto_receivers(cp, can):
+  """Only called for an enabled Kia scene with manual corner processing off."""
+  if not kia_hda2(cp):
+    return
+  # Fingerprint identifies the layout. The receiver still requires complete
+  # CRC-checked scans with progressing counters and consistent observations.
+  if cp.extFlags & HyundaiExtFlags.CORNER_RADAR_OBJECTS_180:
+    buses = (can.ACAN,)
+    if cp.carFingerprint == CAR.KIA_EV6:
+      if cp.extFlags & HyundaiExtFlags.CORNER_180_CAM:
+        buses = (can.CAM,)
+      elif not cp.extFlags & HyundaiExtFlags.CORNER_180_ACAN:
+        buses = (can.ACAN, can.CAM)
+    yield DisplayCornerReceiver(buses)
+  if cp.extFlags & HyundaiExtFlags.CORNER_RADAR_OBJECTS_235:
+    yield DisplayCornerReceiver((can.ACAN,), family=0x235)
 
 
 def _fresh(stamp, now, ttl):
@@ -83,10 +102,34 @@ def _slot(d, y, lines, measured_side=False):
   return None
 
 
-def scene_slots(scene, tracks, model, radar, now, boot_now=None, *, adrv_only=False):
+def _fuse_corners(scans, points):
+  """Associate one native corner per scan, in display coordinates (right positive)."""
+  # Adapted from andy741217/carrotpilot radartrack 9eddcaa, SideLaneTracker.
+  # Only blend fresh, located observations. Never synthesize a BCW-only range.
+  remaining = list(points)
+  for side, (x, y) in scans.items():
+    near = [(d, r) for d, r in remaining if r*y > 0 and 1.4 <= abs(r) <= 6.3 and .3 <= abs(d) <= 15
+            and abs(d-x) <= (4 if d*x > 0 else 2) and abs(r-y) <= 2.5]
+    if near:
+      d, r = min(near, key=lambda p: (p[0]-x)**2 + (p[1]-y)**2)
+      remaining.remove((d, r))
+      # Native object centres carry more weight than projected sector returns.
+      # Keep the tracker's debounced quadrant until the crossing is confirmed.
+      blended = (d + .6*x) / 1.6
+      scans[side] = (max(.3, blended) if x > 0 else min(-.3, blended)), (r + .6*y) / 1.6
+  return remaining
+
+
+def scene_slots(scene, tracks, model, radar, now, boot_now=None, *, adrv_only=False, receivers=()):
   if model is not None and not _fresh(model.timestampEof, now, 250_000_000):
     model = None
   candidates = []
+  scans = {}
+  points = []
+  for receiver in receivers:
+    corners = receiver.corners
+    if corners.stamp and corners.stamp <= now <= corners.expires:
+      points.extend((d, -y if side == 'LF' else y) for side, (d, y) in corners.neighbors.items())
   if scene is not None and scene.valid and _fresh(scene.logMonoTime, now, 650_000_000):
     observations = scene.drivingSceneObjects
     if boot_now is None or _fresh(observations.exposureBootNanos, boot_now, 650_000_000):
@@ -104,8 +147,19 @@ def scene_slots(scene, tracks, model, radar, now, boot_now=None, *, adrv_only=Fa
     data = tracks.liveTracks
     legacy = not data.hasCornerScanClock and not data.cornerScanMonoTime
     sources = ('corner235', 'corner180', 'corner430') if legacy or fresh_corner_scan(tracks, now) else ('corner430',)
-    points, _ = corner_observations(tracks.liveTracks, now * 1e-9, sources=sources)
-    candidates.extend((d, y, 'box', True) for d, y in points)
+    if data.hasDisplayData and healthy_radar(data.errors):
+      for p in data.displayPoints:
+        if not is_rear_scan(p):
+          continue
+        if (p.measured and _fresh(tracks.logMonoTime, now, 150_000_000) and .3 <= abs(p.dRel) <= 15
+            and 1.4 <= abs(p.yRel) <= 6.31 and (p.yRel > 0) == (p.trackId == SCAN_IDS[0])):
+          side = 'L' if p.yRel > 0 else 'R'
+          scans[side] = p.dRel, max(-6.3, min(6.3, -p.yRel))
+    native, _ = corner_observations(data, now * 1e-9, sources=sources, include_scans=False)
+    points.extend(native)
+  if scans:
+    points = _fuse_corners(scans, points)
+  candidates.extend((d, y, 'box', True) for d, y in points)
   if radar is not None and _fresh(radar.mdMonoTime, now, 250_000_000) and healthy_radar(radar.radarErrors):
     for p in chain((radar.leadOne, radar.leadTwo), islice(radar.leadsCenter, 24), islice(radar.leadsLeft, 24), islice(radar.leadsRight, 24)):
       if p.status and (p.dRel >= 1 or (p.dRel < 0 and p.radar)):
@@ -115,6 +169,7 @@ def scene_slots(scene, tracks, model, radar, now, boot_now=None, *, adrv_only=Fa
   lines = _boundaries(model) if candidates else ()
   slots = {}
   classified_positions = {}
+  scan_classes = {}
   for d, y, kind, measured_side in candidates:
     if kind == 'box' and any(abs(d-x) < 2 and abs(y-r) < 1.2 for x, r in classified_positions.values()):
       continue
@@ -122,10 +177,29 @@ def scene_slots(scene, tracks, model, radar, now, boot_now=None, *, adrv_only=Fa
     if location is None:
       continue
     side, lateral = location
+    # Match in signed metres before allocating slots. A vehicle alongside can
+    # already be visible ahead while its scan is still in the rear quadrant.
+    if side[0] in scans:
+      x, r = scans[side[0]]
+      if abs(d-x) < 2 and abs(y-r) < 1.2:
+        if kind != 'box':
+          score = (d-x)**2 + (y-r)**2
+          if side[0] not in scan_classes or score < scan_classes[side[0]][0]:
+            scan_classes[side[0]] = score, kind
+        continue
     old = slots.get(side)
     if old is not None and abs(d) >= old[0]:
       continue
     slots[side] = (abs(d), lateral, kind)
     if kind != 'box':
       classified_positions[side] = d, y
+  for flank, (x, y) in scans.items():
+    side = flank + ('F' if x > 0 else 'R')
+    kind = scan_classes[flank][1] if flank in scan_classes and not adrv_only else 'scan'
+    # A camera-confirmed neighbour competes by range. Keep radartrack's
+    # five-metre advantage requirement for unclassified sector returns.
+    # ADRV can filter out generic rear boxes at packing time. Don't let
+    # one displace a confirmed sector track and then leave the slot empty.
+    if (adrv_only and x < 0) or side not in slots or slots[side][0] - abs(x) > (0 if flank in scan_classes else 5):
+      slots[side] = abs(x), abs(y), kind
   return slots

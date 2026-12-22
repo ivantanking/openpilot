@@ -353,6 +353,53 @@ def test_kia_positioned_objects_wire(sorento_cluster):
   assert f.send(scene={}, animation={})[0x162]["LF_DETECT"] == 0
 
 
+@pytest.mark.parametrize("engaged", [True, False])
+def test_ev6_rear_neighbors_both_display_frames(sorento_cluster, engaged):
+  f = sorento_cluster
+  f.cp.carFingerprint = hyundaicanfd.CAR.KIA_EV6
+  f.cp.flags |= HyundaiFlags.CANFD | HyundaiFlags.CANFD_HDA2
+  f.control.enabled = f.control.latActive = engaged
+  f.state.cluster_scene_slots = {"LR": (3.6, 3., "scan"), "RR": (6., 3.2, "scan"), "RF": (9., 3., "car")}
+  frames = f.send(scene={}, animation={}, corners=1)
+  for addr in (0x1ea, 0x162):
+    assert [frames[addr][side+"_DETECT_DISTANCE"] for side in ("LR", "RR", "RF")] == [36, 60, 90]
+    assert frames[addr]["LR_DETECT"] == frames[addr]["RR_DETECT"] == 1
+    assert frames[addr]["RF_DETECT"] == (3 if addr == 0x162 else 1)
+  del f.state.cluster_scene_slots["RR"]
+  frames = f.send(scene={}, animation={}, corners=1)
+  for addr in (0x1ea, 0x162):
+    assert frames[addr]["LR_DETECT"] == 1 and frames[addr]["RR_DETECT"] == 0
+
+
+def test_sorento_sector_track_fills_only_free_slots(sorento_cluster):
+  f = sorento_cluster
+  f.cp.flags |= HyundaiFlags.CANFD | HyundaiFlags.CANFD_HDA2
+  f.state.cluster_scene_slots = {"LR": (4.2, 2.9, "scan"), "RR": (6., 3., "scan"), "LF": (8., 3., "truck"), "RF": (7., 3., "car")}
+  frames = f.send(scene={"RR_DETECT": 2, "RR_DETECT_DISTANCE": 9.}, animation={}, corners=1)
+  for addr in (0x162, 0x1ea):
+    assert frames[addr]["LR_DETECT"] == 1
+    assert frames[addr]["LR_DETECT_DISTANCE"] == 42
+    assert frames[addr]["LR_DETECT_LATERAL"] == 29
+    assert frames[addr]["LF_DETECT"] == (5 if addr == 0x162 else 1)
+    assert frames[addr]["RF_DETECT"] == (3 if addr == 0x162 else 1)
+  assert frames[0x162]["RR_DETECT_DISTANCE"] == 90
+  assert frames[0x1ea]["RR_DETECT"] == 0
+  f.state.cluster_scene_slots = {"LF": (2.1, 3., "scan")}
+  frames = f.send(scene={}, animation={}, corners=1)
+  for addr in (0x162, 0x1ea):
+    assert frames[addr]["LR_DETECT"] == 0 and frames[addr]["LF_DETECT"] == 1
+
+
+@pytest.mark.parametrize('ccnc', [False, True])
+def test_kia_cluster_crossing_does_not_duplicate_an_existing_neighbor(ccnc):
+  slots = {"LR": (.5, 3., "scan"), "RR": (5., 3., "scan")}
+  stock = {side+"_DETECT"+field: value for side in ("LF", "RF")
+           for field, value in (("", 1), ("_DISTANCE", 1.), ("_LATERAL", 3.2))}
+  values = {}
+  hyundaicanfd._fill_cluster_scene(values, {"LR_DETECT": 0}, slots, ccnc=ccnc, other_stock=stock)
+  assert "LR_DETECT" not in values and values["RR_DETECT"] == 1
+
+
 def test_kia_nearer_object_replaces_only_a_host_side_box():
   values = {"RF_DETECT": 1, "RF_DETECT_DISTANCE": 24., "RF_DETECT_LATERAL": 3.}
   slots = {"RF": (6., 2.5, "motorcycle")}

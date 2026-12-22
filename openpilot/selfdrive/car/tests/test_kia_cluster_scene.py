@@ -1,14 +1,62 @@
 from types import SimpleNamespace
 
 import pytest
-from opendbc.car.hyundai.values import CAR, HyundaiFlags
+from opendbc.can import CANPacker
+from opendbc.car.hyundai.hyundaicanfd import hkg_can_fd_checksum
+from opendbc.car.hyundai.values import CAR, HyundaiExtFlags, HyundaiFlags
 from openpilot.cereal import log
-from openpilot.selfdrive.car.kia_cluster_scene import enabled, scene_slots
+from openpilot.selfdrive.car.kia_cluster_scene import auto_receivers, enabled, scene_slots
 from openpilot.selfdrive.ui.onroad.scene_objects import cluster_observations
 
 
 NOW = 3_000_000_000
 BOOT = 8_000_000_000
+
+
+@pytest.mark.parametrize('platform', [CAR.KIA_EV6, CAR.KIA_EV6_PE, CAR.KIA_SORENTO_2024, CAR.KIA_EV9, CAR.KIA_CARNIVAL_4TH_GEN])
+@pytest.mark.parametrize('family,flag', [(0x180, HyundaiExtFlags.CORNER_RADAR_OBJECTS_180), (0x235, HyundaiExtFlags.CORNER_RADAR_OBJECTS_235)])
+def test_auto_corner_display_requires_valid_scans(platform, family, flag):
+  cp = SimpleNamespace(carFingerprint=platform, flags=HyundaiFlags.CANFD | HyundaiFlags.CANFD_HDA2, extFlags=flag)
+  bus = SimpleNamespace(ACAN=4, ECAN=5, CAM=6)
+  receiver, = auto_receivers(cp, bus)
+  packer = CANPacker(f'hyundai_canfd_corner_radar_{family:x}_generated')
+  model = log.ModelDataV2.new_message(timestampEof=NOW)
+  model.laneLineProbs = [.95]*4
+  model.laneLines = [dict(x=[0., 50.], y=[y, y]) for y in (-5.4, -1.8, 1.8, 5.4)]
+  car = SimpleNamespace(vEgo=10., canValid=True, canTimeout=False)
+  prefix = 'SLOT1_' if family == 0x180 else 'OBJ_'
+  target = dict(QUAL_LEVEL=35, AGE=16, OBJECT_ID=1, REL_POS_X=12., REL_POS_Y=3.5, REL_VEL_X=1.)
+  for i in range(4):
+    t = NOW + i*30_000_000
+    frames = []
+    for addr in range(family, family + (5 if family == 0x180 else 20)):
+      fields = {prefix+k: v for k, v in target.items()} if addr == family else {}
+      _, data, _ = packer.make_can_msg(addr, bus.ACAN, fields)
+      wire = bytearray(data)
+      wire[2] = i
+      wire[:2] = hkg_can_fd_checksum(addr, None, wire).to_bytes(2, 'little')
+      if i == 1 and addr == family:
+        wire[0] ^= 1
+      frames.append((addr, bytes(wire), bus.ACAN))
+    receiver.update([(t, frames)], model, car, t)
+    slots = scene_slots(None, None, model, None, t, receivers=(receiver,), adrv_only=True)
+    assert set(slots) == ({'LF'} if i == 3 else set())
+  assert slots['LF'][:2] == pytest.approx((12., 3.5), abs=.1)
+  assert not scene_slots(None, None, model, None, t+150_000_001, receivers=(receiver,))
+
+
+def test_auto_corner_platform_and_bus_selection():
+  cp = SimpleNamespace(carFingerprint=CAR.KIA_EV6, flags=HyundaiFlags.CANFD | HyundaiFlags.CANFD_HDA2, extFlags=0)
+  bus = SimpleNamespace(ACAN=1, ECAN=0, CAM=2)
+  assert not tuple(auto_receivers(cp, bus))
+  for source, expected in [(0, {1, 2}), (HyundaiExtFlags.CORNER_180_CAM, {2}), (HyundaiExtFlags.CORNER_180_ACAN, {1})]:
+    cp.extFlags = HyundaiExtFlags.CORNER_RADAR_OBJECTS_180 | source
+    receiver, = auto_receivers(cp, bus)
+    assert set(receiver.pending) == expected
+  cp.carFingerprint = CAR.HYUNDAI_IONIQ_5
+  assert not tuple(auto_receivers(cp, bus))
+  cp.carFingerprint, cp.flags = CAR.KIA_EV6, HyundaiFlags.CANFD
+  assert not tuple(auto_receivers(cp, bus))
 
 
 def camera(objects, **extra):
@@ -74,6 +122,133 @@ def test_distant_positions_follow_observed_curved_lanes():
   assert slots["RF"][:2] == pytest.approx((28.48, 6.4))
   assert set(slots) == {"FF", "RF"}
   assert not scene_slots(msg, None, model, None, NOW+250_000_000)
+
+
+def test_rear_scan_expires_without_refresh_and_yields_to_near_corner():
+  event = log.Event.new_message(logMonoTime=NOW, valid=True)
+  data = event.init('liveTracks')
+  data.hasDisplayData = True
+  data.displayPoints = [dict(radarSource='corner430', trackId=2000, dRel=-3., yRel=3., measured=True),
+                        dict(radarSource='corner430', trackId=2001, dRel=2., yRel=-3., measured=True)]
+  assert scene_slots(None, event, None, None, NOW) == {'LR': (3., 3., 'scan'), 'RF': (2., 3., 'scan')}
+  assert not scene_slots(None, event, None, None, NOW + 150_000_000)
+  data.errors.canError = True
+  assert not scene_slots(None, event, None, None, NOW)
+  data.errors.canError = False
+  data.displayPoints[1].yRel = 3
+  assert set(scene_slots(None, event, None, None, NOW)) == {'LR'}
+  data.displayPoints[1].radarSource = 'corner235'
+  data.displayPoints[1].dRel = -8
+  assert scene_slots(None, event, None, None, NOW)['LR'] == (8., 3., 'box')
+  data.displayPoints[1].dRel = -9
+  assert scene_slots(None, event, None, None, NOW)['LR'] == (3., 3., 'scan')
+
+
+def test_scan_and_camera_keep_distinct_neighbors_and_merge_at_the_crossing():
+  tracks = log.Event.new_message(logMonoTime=NOW, valid=True)
+  data = tracks.init('liveTracks')
+  data.hasDisplayData = True
+  data.displayPoints = [dict(radarSource='corner430', trackId=2000, dRel=-4., yRel=3., measured=True),
+                        dict(radarSource='corner430', trackId=2001, dRel=-5., yRel=-3., measured=True)]
+  msg = camera([('truck', 2.52, -3.2, None), ('car', 6.52, 3., None)])
+  slots = scene_slots(msg, tracks, None, None, NOW, BOOT)
+  assert {k: v[2] for k, v in slots.items()} == {'LF': 'truck', 'LR': 'scan', 'RF': 'car', 'RR': 'scan'}
+  data.displayPoints[0].dRel = -.5
+  slots = scene_slots(msg, tracks, None, None, NOW, BOOT)
+  assert 'LF' not in slots and slots['LR'] == (.5, 3., 'truck')
+  assert scene_slots(msg, tracks, None, None, NOW, BOOT, adrv_only=True)['LR'] == (.5, 3., 'scan')
+  data.displayPoints[0].dRel = 1.5
+  slots = scene_slots(msg, tracks, None, None, NOW, BOOT)
+  assert 'LR' not in slots and slots['LF'] == (1.5, 3., 'truck')
+  assert set(scene_slots(msg, tracks, None, None, NOW + 150_000_000, BOOT)) == {'LF', 'RF'}
+
+
+def test_scan_pairs_nearest_fresh_corner_and_uses_camera_class():
+  tracks = log.Event.new_message(logMonoTime=NOW, valid=True)
+  data = tracks.init('liveTracks')
+  data.hasDisplayData = data.hasCornerScanClock = True
+  data.cornerScanMonoTime = NOW
+  data.displayPoints = [dict(radarSource='corner430', trackId=2000, dRel=2., yRel=3., measured=True),
+                        dict(radarSource='corner180', trackId=1100, dRel=6., yRel=3., measured=True),
+                        dict(radarSource='corner235', trackId=1200, dRel=4.4, yRel=3.8, measured=True)]
+  msg = camera([('truck', 5.52, -3.5, None), ('car', 4.52, 3., None)])
+  slots = scene_slots(msg, tracks, None, None, NOW, BOOT)
+  assert slots['LF'][:2] == pytest.approx((3.5, 3.5))
+  assert slots['LF'][2] == 'truck' and slots['RF'][2] == 'car'
+  data.cornerScanMonoTime = NOW - 150_000_001
+  assert scene_slots(None, tracks, None, None, NOW, BOOT) == {'LF': (2., 3., 'scan')}
+
+
+def test_model_lead_and_rear_scan_do_not_duplicate_or_hide_separate_front_neighbor():
+  tracks = log.Event.new_message(logMonoTime=NOW, valid=True)
+  data = tracks.init('liveTracks')
+  data.hasDisplayData = True
+  data.displayPoints = [dict(radarSource='corner430', trackId=2001, dRel=-.5, yRel=-3., measured=True)]
+  model = log.ModelDataV2.new_message(timestampEof=NOW)
+  model.leadsV3 = [dict(prob=.95, x=[2.52], y=[3.]), dict(prob=.95, x=[7.02], y=[3.])]
+  slots = scene_slots(None, tracks, model, None, NOW, adrv_only=True)
+  assert slots['RR'] == (.5, 3., 'scan') and slots['RF'][0] == pytest.approx(5.5)
+
+
+def test_same_frame_camera_and_scan_on_ev6_adrv():
+  from opendbc.can import CANPacker, CANParser
+  from opendbc.car.hyundai.hyundaicanfd import _ev6_three_lane_message
+
+  tracks = log.Event.new_message(logMonoTime=NOW, valid=True)
+  data = tracks.init('liveTracks')
+  data.hasDisplayData = True
+  data.displayPoints = [dict(radarSource='corner430', trackId=2000, dRel=-4., yRel=3., measured=True),
+                        dict(radarSource='corner430', trackId=2001, dRel=-5., yRel=-3., measured=True)]
+  model = log.ModelDataV2.new_message(timestampEof=NOW)
+  model.leadsV3 = [dict(prob=.95, x=[7.02], y=[3.])]
+  msg = camera([('truck', 5.52, -3., None)])
+  slots = scene_slots(msg, tracks, model, None, NOW, BOOT, adrv_only=True)
+  packer = CANPacker('hyundai_canfd_generated')
+  parser = CANParser('hyundai_canfd_generated', [('ADRV_0x1ea', 20)], 1)
+  frames = _ev6_three_lane_message(packer, 1, parser, NOW, None, scene_slots=slots)
+  assert parser.update([NOW, frames]) == {0x1ea}
+  decoded = parser.vl['ADRV_0x1ea']
+  for side, distance in zip(('LF', 'RF', 'LR', 'RR'), (4., 5.5, 4., 5.), strict=True):
+    assert decoded[side+'_DETECT'] == 1
+    assert decoded[side+'_DETECT_DISTANCE'] == pytest.approx(distance)
+
+
+@pytest.mark.parametrize('camera_wiring', [False, True])
+def test_ev6_both_rear_slots_with_distinct_right_front_and_no_cruise(camera_wiring):
+  from opendbc.can import CANPacker, CANParser
+  from opendbc.car.hyundai.hyundaicanfd import _ev6_three_lane_message
+  from opendbc.car.hyundai.rear_scan import RearScanTracker
+  from opendbc.car.hyundai.tests.test_kia_rear_scan import cycle
+
+  acan, ecan = int(camera_wiring), int(not camera_wiring)
+  tracker = RearScanTracker(acan, ecan, ev6=True)
+  for i in range(3):
+    _, batch = cycle(i, acan=acan, ecan=ecan)
+    tracker.update([(NOW - (2-i)*50_000_000, batch)])
+  tracks = log.Event.new_message(logMonoTime=NOW, valid=True)
+  tracker.publish(tracks.init('liveTracks'), 10.)
+  assert not tracks.liveTracks.points
+  msg = camera([('car', 6.52, 3., None)])
+  radar = log.RadarState.new_message(mdMonoTime=NOW)
+  if not camera_wiring:
+    # The generated ADRV frame rejects generic rear boxes. They must not
+    # displace the confirmed left and right measurements before packing.
+    radar.leadsLeft = [dict(status=True, radar=True, dRel=-9., yRel=3.)]
+    radar.leadsRight = [dict(status=True, radar=True, dRel=-9., yRel=-3.)]
+  slots = scene_slots(msg, tracks, None, radar, NOW, BOOT, adrv_only=not camera_wiring)
+  packer = CANPacker('hyundai_canfd_generated')
+  name = 'ADRV_0x1ea'
+  parser = CANParser('hyundai_canfd_generated', [(name, 20)], 2 if camera_wiring else ecan)
+  if camera_wiring:
+    parser.update([NOW, [packer.make_can_msg(name, 2, {})]])
+  frames = _ev6_three_lane_message(packer, ecan, parser, NOW, None, camera=camera_wiring, scene_slots=slots)
+  output = CANParser('hyundai_canfd_generated', [(name, 20)], ecan)
+  assert output.update([NOW, frames]) == {0x1ea}
+  fields = output.vl[name]
+  assert [fields[s+'_DETECT'] for s in ('LF', 'LR', 'RF', 'RR')] == [0, 1, 1, 1]
+  assert fields['LR_DETECT_DISTANCE'] == fields['RR_DETECT_DISTANCE'] == pytest.approx(5.8, abs=.11)
+  assert fields['RF_DETECT_DISTANCE'] == pytest.approx(5.)
+  assert not fields['LEFT_BLINK_HOLD'] and not fields['RIGHT_BLINK_HOLD']
 
 
 def test_default_kia_scope():
