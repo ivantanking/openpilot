@@ -965,10 +965,6 @@
       "bytes": 1495,
       "hash": "0b571dbb59801a5b97cb34af25bc31d90b979f694b56aa2fd233e45cd28b285b"
     },
-    "KO-기아-저속-회전-응답.md": {
-      "bytes": 1495,
-      "hash": "0b571dbb59801a5b97cb34af25bc31d90b979f694b56aa2fd233e45cd28b285b"
-    },
     "KO-깜박이-자동제어.md": {
       "bytes": 4258,
       "hash": "a0ebe7e68007dd957b691f31857a7c0b703556c63885a651f7e43977abb945db"
@@ -2256,10 +2252,6 @@
     "ZH-关机时间-(分钟).md": {
       "bytes": 1308,
       "hash": "067d5f8dcd432d9bbd0a43855516a43d2dbb982377ce87d50e8d630d20ca86d0"
-    },
-    "ZH-前摄像头限速牌上限(实验).md": {
-      "bytes": 1374,
-      "hash": "189a7625f96b8b8c38f91c53000f7323e1d8852e1dcf6d9b0b0c28f7ed409d57"
     },
     "ZH-前摄像头限速牌上限(实验).md": {
       "bytes": 1374,
@@ -5400,37 +5392,6 @@
       },
       "reviewStatus": "needs_review",
       "semanticHash": "4de4bc724f45c527af1b27bb6c6050eb1a812bc250f14196ab69fb128a57406d"
-    },
-    "KiaTurnInAssist": {
-      "group": "STEER_FEEL",
-      "locales": {
-        "en": {
-          "anchor": "KiaTurnInAssist",
-          "factsHash": "60b2b8f4a7382d83df4a42477580cae1d098ae324c6e8897bd4dfc88dabadb60",
-          "page": "EN-Kia-low-speed-turn-response.md",
-          "reviewStatus": "needs_review"
-        },
-        "ko": {
-          "anchor": "KiaTurnInAssist",
-          "factsHash": "81bd24d9c303ff6564ba41386792d6f8364466cadce17d3de6b6f6fdf3de8f8f",
-          "page": "KO-기아-저속-회전-응답.md",
-          "reviewStatus": "needs_review"
-        },
-        "zh": {
-          "anchor": "KiaTurnInAssist",
-          "factsHash": "14f78f0eab8de2f9d2cf746ee9c8f7cc57eeb9d354b5ab9fbc98edff0dd95a25",
-          "page": "ZH-起亚低速入弯跟随.md",
-          "reviewStatus": "needs_review"
-        },
-        "zh-tw": {
-          "anchor": "KiaTurnInAssist",
-          "factsHash": "54eccf4bfcd1230c149ef372dc668a0c4b2be84203638108c49682717d94614f",
-          "page": "ZH-TW-Kia-低速入彎跟隨.md",
-          "reviewStatus": "needs_review"
-        }
-      },
-      "reviewStatus": "needs_review",
-      "semanticHash": "495e1fce6f7aa4b5758dceee66364e4c5a59b474be54011825a6728159cf6691"
     },
     "KiaTurnInAssist": {
       "group": "STEER_FEEL",

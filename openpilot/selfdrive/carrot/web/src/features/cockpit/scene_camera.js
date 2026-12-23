@@ -43,12 +43,6 @@ export function sceneCamera(width,height,view={}){
    // even when the driving camera had pulled back to show a rear track.
    range=1/((1-orbit)/start.range+orbit/parkedRange);
  }
- if(orbit){
-   const parkedRange=8.35*Math.max(scale[0],scale[1],scale[2]*.78);
-   // Interpolate inverse distance so apparent vehicle size grows smoothly
-   // even when the driving camera had pulled back to show a rear track.
-   range=1/((1-orbit)/start.range+orbit/parkedRange);
- }
  const depth=(p)=>p.reduce((n,v,i)=>n+v*forward[i],0);
  const extents=[2.42*scale[0],1.16*scale[1],1.66*scale[2]];
  const envelope=[];
