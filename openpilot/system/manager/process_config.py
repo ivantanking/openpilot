@@ -3,7 +3,7 @@ import platform
 import importlib.util
 
 from openpilot.cereal import car
-from openpilot.common.params import Params
+from openpilot.common.params import Params, UnknownKeyName
 from openpilot.common.sunny_models import lat2v_enabled, lat2v_install_requested
 from openpilot.system.hardware import HARDWARE, PC, TICI
 from openpilot.system.manager.process import PythonProcess, NativeProcess, DaemonProcess
@@ -123,6 +123,16 @@ def driving_scene_objects(started: bool, params: Params, CP: car.CarParams) -> b
   # give lat2v the host RAM during initial loading; the ordinary 3D view still renders.
   if params.get_bool("UsbGpuLoading") and lat2v_enabled(started, params, CP):
     return False
+  return scene_shown(params, device_type)
+
+
+def scene_world(started: bool, params: Params, CP: car.CarParams) -> bool:
+  """The map under the device's 3D scene."""
+  device_type = HARDWARE.get_device_type()
+  return started and device_type in ('tizi', 'mici') and scene_shown(params, device_type)
+
+
+def scene_shown(params: Params, device_type: str) -> bool:
   view = params.get("DrivingSceneView", return_default=True)
   if view in (0, 2):
     return True
@@ -132,6 +142,16 @@ def driving_scene_objects(started: bool, params: Params, CP: car.CarParams) -> b
   style = device_layout("c4") if device_type == 'mici' else large_display_layout()
   return bool(style["scene_style"])
 
+
+def ev6_servo_learning(started: bool, params: Params, CP: car.CarParams) -> bool:
+  try:
+    # With the car off only for a moment, to start over.
+    if PC or CP.brand != "hyundai" or not (params.get_bool("Ev6ServoLearningReset") or (started and params.get_int("Ev6ServoLearning") > 0)):
+      return False
+    from openpilot.selfdrive.controls.lib import hkg_servo
+    return hkg_servo.supported(CP)
+  except UnknownKeyName:  # native parameter registry from before the setting existed
+    return False
 
 def only_offroad(started: bool, params: Params, CP: car.CarParams) -> bool:
   return not started
@@ -225,12 +245,14 @@ procs = [
   PythonProcess("navd", "openpilot.selfdrive.navd.navd", only_onroad),
   PythonProcess("sceneobjectd", "openpilot.selfdrive.ui.onroad.scene_objects",
                 driving_scene_objects, enabled=TICI, spawn=True),
+  PythonProcess("sceneworldd", "openpilot.selfdrive.navigation.sceneworldd", scene_world, enabled=TICI),
   PythonProcess("mapsd", "openpilot.selfdrive.navigation.mapsd", only_onroad),
   PythonProcess("pandad", "openpilot.selfdrive.pandad.pandad", always_run),
   PythonProcess("paramsd", "openpilot.selfdrive.locationd.paramsd", only_onroad),
   PythonProcess("lagd", "openpilot.selfdrive.locationd.lagd", only_onroad),
   PythonProcess("ubloxd", "openpilot.system.ubloxd.ubloxd", ublox, enabled=TICI),
   PythonProcess("pigeond", "openpilot.system.ubloxd.pigeond", ublox, enabled=TICI),
+  PythonProcess("ev6_servo_learner", "openpilot.selfdrive.controls.ev6_servo_learner", ev6_servo_learning),
   PythonProcess("plannerd", "openpilot.selfdrive.controls.plannerd", not_long_maneuver),
   PythonProcess("maneuversd", "openpilot.tools.longitudinal_maneuvers.maneuversd", long_maneuver),
   PythonProcess("lateral_maneuversd", "openpilot.tools.lateral_maneuvers.lateral_maneuversd", lat_maneuver),

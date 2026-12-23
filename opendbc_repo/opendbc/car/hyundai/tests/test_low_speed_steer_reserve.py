@@ -104,6 +104,7 @@ def ev6_adas_controller(monkeypatch, enabled=False):
   cp.lateralTuning.init('torque')
   controller, cs, cc, settings = torque_fixture(monkeypatch, enabled=enabled, cp=cp)
   cs.cam_0x362 = cs.cam_0x2a4 = None
+  settings['SteerSpeedBands'] = 1
   return controller, cs, cc, settings
 
 
@@ -132,18 +133,18 @@ def test_ev6_adas_speed_boundary_and_driver_withdrawal(monkeypatch, sign, reserv
   controller, cs, cc, settings = ev6_adas_controller(monkeypatch, reserve)
   settings.update(HkgPhase1Assist=int(phase1), CustomSteerMax=30000, CustomSteerDeltaDown=1)
   cc.actuators.torque = sign * 1.5
-  cs.out.vEgoRaw = 10.999
+  cs.out.vEgoRaw = 6.9
   def command():
     output, _ = step(controller, cs, cc)
     return sign * output.torqueOutputCan
   assert [command() for _ in range(195)] == [min(2 * n, 384) for n in range(1, 196)]
   cs.out.vEgoRaw = 11.0
   assert [command() for _ in range(20)] == [max(330, 384 - 3 * n) for n in range(1, 21)]
-  cs.out.vEgoRaw = 10.999
+  cs.out.vEgoRaw = 6.9
   assert [command() for _ in range(27)] == list(range(332, 385, 2))
   cs.out.steeringPressed = True
   cs.out.steeringTorque = -1000 * sign
-  assert [command() for _ in range(130)] == [max(0, 384 - 3 * n) for n in range(1, 131)]
+  assert [command() for _ in range(130)] == [max(0, 384 - 10 * n) for n in range(1, 131)]
   cs.out.steeringPressed, cs.out.steeringTorque = False, 0
   settings['CustomSteerMax'] = 150
   assert [command() for _ in range(200)][-1] == 150

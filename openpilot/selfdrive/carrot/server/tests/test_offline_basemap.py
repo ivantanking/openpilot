@@ -1,11 +1,15 @@
 import asyncio
+import contextlib
 import gzip
 import sqlite3
 from contextlib import closing
 
+import aiohttp
 import pytest
 
-from openpilot.selfdrive.carrot.server.features.offline_basemap import OfflineMap, installed_info, read_tile
+from openpilot.selfdrive.carrot.server.features.offline_basemap import (
+  OfflineMap, automatic_country, installed_info, keep_installed, read_tile,
+)
 
 
 def sample(path):
@@ -79,3 +83,80 @@ def test_reject_invalid_bounds(tmp_path):
     db.commit()
   with pytest.raises(ValueError):
     installed_info(archive)
+
+
+class Params:
+  def __init__(self, **values):
+    self.values = {'IsOffroad': True, 'NetworkMetered': False, 'TimezoneName': 'Asia/Taipei'} | values
+
+  def get(self, key):
+    return self.values[key]
+
+  get_bool = get
+
+
+def test_only_a_parked_unmetered_device_in_a_known_country_installs_by_itself():
+  assert automatic_country(Params()) == 'taiwan'
+  assert automatic_country(Params(TimezoneName='Asia/Seoul')) == 'south-korea'
+  for other in ({'IsOffroad': False}, {'NetworkMetered': True}, {'NetworkMetered': None}, {'TimezoneName': ''}):
+    assert automatic_country(Params(**other)) is None
+  assert automatic_country(None) is None
+
+
+class Refused(Transfer):
+  def raise_for_status(self):
+    raise aiohttp.ClientResponseError(None, (), status=403)
+
+
+def test_map_is_installed_once_and_a_refusing_server_is_tried_again(tmp_path):
+  source = tmp_path / 'source'
+  sample(source)
+
+  async def run(app, store, until):
+    task = asyncio.create_task(keep_installed(store, app, first=.001, retry=.001))
+    for _ in range(500):
+      await asyncio.sleep(.002)
+      if until():
+        break
+    await asyncio.sleep(.02)
+    task.cancel()
+    with contextlib.suppress(asyncio.CancelledError):
+      await task
+
+  refused, store = Refused(b''), OfflineMap(tmp_path / 'maps')
+  asyncio.run(run({'http': refused, 'params': Params()}, store, lambda: refused.requests > 2))
+  assert refused.requests > 2 and store.stage == 'unavailable' and store.installed is None
+
+  transfer, store = Transfer(source.read_bytes()), OfflineMap(tmp_path / 'maps')
+  asyncio.run(run({'http': transfer, 'params': Params()}, store, lambda: store.installed))
+  assert transfer.requests == 1 and store.installed['country'] == 'taiwan'
+
+  metered, store = Transfer(source.read_bytes()), OfflineMap(tmp_path / 'other')
+  asyncio.run(run({'http': metered, 'params': Params(NetworkMetered=True)}, store, lambda: False))
+  assert metered.requests == 0
+
+
+def test_import_checks_the_file_and_keeps_the_previous_map(tmp_path):
+  from aiohttp import web
+  from aiohttp.test_utils import TestClient, TestServer
+  from openpilot.selfdrive.carrot.server.features import offline_basemap
+  source = tmp_path / 'source'
+  sample(source)
+  data, headers = source.read_bytes(), {'Content-Type': 'application/octet-stream'}
+
+  async def run():
+    app = web.Application(client_max_size=10)  # the file is streamed, not read into memory
+    offline_basemap.register(app, tmp_path / 'maps')
+    async with TestClient(TestServer(app)) as client:
+      upload = '/api/navigation/offline/upload?country='
+      assert (await client.post(upload + 'taiwan', data=b'not a map', headers=headers)).status == 422
+      status = await (await client.get('/api/navigation/offline')).json()
+      assert status['stage'] == 'badfile' and status['installed'] is None
+      assert (await client.post(upload + 'atlantis', data=data, headers=headers)).status == 400
+      assert (await client.post(upload + 'taiwan', data=data, headers=headers | {'Sec-Fetch-Site': 'cross-site'})).status == 400
+      response = await client.post(upload + 'taiwan', data=data, headers=headers)
+      assert response.status == 200 and (await response.json())['installed']['bytes'] == len(data)
+      assert (await client.post(upload + 'taiwan', data=data[:-50], headers=headers)).status in (200, 422)
+      assert (tmp_path / 'maps' / 'taiwan.mbtiles').is_file() and not list((tmp_path / 'maps').glob('*.download'))
+      assert (await (await client.delete('/api/navigation/offline/download')).json())['installed']
+  asyncio.run(run())

@@ -52,6 +52,14 @@ def register_all(app: web.Application) -> None:
   steering_learning.register(app)
   from . import forced_offroad
   forced_offroad.register(app)
+  from . import vehicle
+  vehicle.register(app)
+  from . import vehicle_info
+  vehicle_info.register(app)
+  from . import steering_settings
+  steering_settings.register(app)
+  from . import scene_map
+  scene_map.register(app)
   assistant_connection.register(app)
   assistant_drive.register(app)
   assistant_settings.register(app)

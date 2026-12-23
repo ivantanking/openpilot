@@ -74,6 +74,8 @@ Select inversion only after confirming a left/right mismatch between video and r
 
 On Kia CAN-FD HDA II, **Show nearby objects on the Kia cluster** is on by default. Even with `EnableCornerRadar=0`, it automatically listens for supported corner radar signals for display only. Rear returns require same-side blind-spot confirmation. The cluster needs a compatible display path managed by openpilot. Stock SCC retains its own output. To opt out, switch off nearby objects before the next drive. Existing control settings are preserved.
 
+On the EV6, EV6 facelift, EV9 and Sorento 2024 with HDA II, the dynamic 3D view also shows every moving vehicle up to 26 m behind, including directly behind, without a blind-spot warning. It comes from the corner radars' object list and is display only: following, steering, lane changes and the factory cluster do not use it. A vehicle that has not moved since startup is not shown. An empty view does not mean the area behind is clear.
+
 | `EnableCornerRadar` | Meaning |
 |---:|---|
 | `0` | Disabled |
@@ -253,3 +255,12 @@ Choose automatic detection, the camera bus or the ADAS ECU bus in the vehicle wi
 ## Low-speed radar guard
 
 Enable LowSpeedRadarGuard in Steering Feel to use the vehicle's supported radar while driving forward at up to 15 km/h. With openpilot longitudinal control active, three distinct updates of the same closing radar lead within 7 m and two seconds to contact can inhibit positive acceleration. Stronger braking requests still take precedence. A nearby target or blind-spot warning on the proposed side holds a new automatic turn request. Missing or faulty radar also holds that request. The driver retains steering control. The function defaults off and cannot measure wall clearance or establish that a narrow turn is clear.
+
+## Sudden braking ahead
+
+A driving model can briefly predict its own car moving backwards, and place the lead far too distant, while the lead brakes hard. Two rules keep the car braking:
+
+- With `SunnyCruisePlanner` 1, 2 or 3, an active plan continues on the radar lead and the existing brake request is held for up to 1 second. It never accelerates on such a prediction. If the fault lasts 2 seconds and no measured lead requires braking, the plan is given up and the take-over alert appears.
+- A front-radar vehicle followed for at least 0.5 seconds stays the lead while its track continues physically in the driving path. A farther target selected by the wrong visual range does not replace it. A nearer vehicle always does.
+
+These rules do not replace the driver. Brake immediately when a take-over alert appears.

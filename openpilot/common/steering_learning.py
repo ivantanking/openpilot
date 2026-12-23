@@ -102,6 +102,24 @@ class LearningReader:
       pass
     return empty
 
+  def servo_snapshot(self):
+    """The angle servo's setting and its learner's own status line, for cars that can use it."""
+    try:
+      from openpilot.cereal import car
+      raw = self._get('CarParams') or self._get('CarParamsPersistent')
+      if not raw:
+        return None
+      with car.CarParams.from_bytes(raw) as cp:
+        from openpilot.selfdrive.controls.lib import hkg_servo
+        if not hkg_servo.supported(cp):
+          return None
+      mode, learning, text = (self._get(key) for key in ('Ev6AngleServo', 'Ev6ServoLearning', 'Ev6ServoLearningStatus'))
+      if any(type(value) is not int or value not in (0, 1, 2) for value in (mode, learning)):
+        return None
+      return {'mode': mode, 'learning': learning, 'text': text[:300] if isinstance(text, str) else ''}
+    except Exception:
+      return None
+
   def _get(self, name):
     try:
       return self.params.get(name)
@@ -169,4 +187,4 @@ class LearningReader:
           source = 'cached'
       snapshots[kind] = section(kind, data, source=source, age=age, overrides=overrides)
     return {'ok': True, 'delay': snapshots['liveDelay'], 'torque': snapshots['liveTorqueParameters'],
-            'lowSpeed': self.low_speed_snapshot()}
+            'lowSpeed': self.low_speed_snapshot(), 'servo': self.servo_snapshot()}

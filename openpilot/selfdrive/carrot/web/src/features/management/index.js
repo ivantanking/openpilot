@@ -1,5 +1,7 @@
 import { arrangeTools } from "./tools.js";
 import { installOverview } from "./overview.js";
+import { installConsole } from "./console.js";
+import { installShell } from "./shell.js";
 
 function install(embedded) {
   const doc = document;
@@ -10,8 +12,15 @@ function install(embedded) {
   const directory = arrangeTools(doc, translate);
   const overview = byId("btnOverview");
   const themeButtons = [];
+  let home = null, shell = null;
+  function toggleTheme() {
+    root.dataset.managerTheme = root.dataset.managerTheme === "dark" ? "light" : "dark";
+    try { localStorage.setItem("carrot_manager_theme", root.dataset.managerTheme); } catch {}
+    updateText();
+  }
 
-  for (const page of [byId("pageOverview"), byId("pageTools")]) {
+  // The cockpit keeps its own overview. Browsers get the simplified home instead.
+  for (const page of embedded ? [byId("pageOverview"), byId("pageTools")] : [byId("pageTools")]) {
     const header = doc.createElement("header");
     header.className = "manager-heading";
     const heading = page === byId("pageOverview") ? byId("overviewTitle") : doc.createElement("h1");
@@ -21,11 +30,7 @@ function install(embedded) {
     themeButtons.push(toggle);
     header.append(heading, toggle);
     page.prepend(header);
-    toggle.addEventListener("click", () => {
-      root.dataset.managerTheme = root.dataset.managerTheme === "dark" ? "light" : "dark";
-      try { localStorage.setItem("carrot_manager_theme", root.dataset.managerTheme); } catch {}
-      updateText();
-    });
+    toggle.addEventListener("click", toggleTheme);
   }
 
   function updateText() {
@@ -36,6 +41,8 @@ function install(embedded) {
       b.title = translate("theme");
     }
     directory.refresh();
+    home?.refresh();
+    shell?.refresh();
   }
   function remember(page) {
     overview.classList.toggle("active", page === "overview");
@@ -50,6 +57,11 @@ function install(embedded) {
       window.dispatchEvent(new CustomEvent("carrot:managementnavigate", {detail:page}));
       return;
     }
+    if (page === "maps") {
+      window.showPage("overview", true);
+      home?.open("maps");
+      return;
+    }
     const models = page === "models";
     if (models) page = "tools";
     if (!route.pageUrl(page)) return;
@@ -58,8 +70,9 @@ function install(embedded) {
   }
 
   root.classList.add("carrot-manager");
-  try { root.dataset.managerTheme = localStorage.getItem("carrot_manager_theme") || "light"; }
-  catch { root.dataset.managerTheme = "light"; }
+  const preferred = !embedded && window.matchMedia?.("(prefers-color-scheme: dark)").matches ? "dark" : "light";
+  try { root.dataset.managerTheme = localStorage.getItem("carrot_manager_theme") || preferred; }
+  catch { root.dataset.managerTheme = preferred; }
   overview.hidden = false;
   doc.querySelector(".manager-brand").hidden = false;
   overview.addEventListener("click", () => navigate("overview"));
@@ -70,9 +83,22 @@ function install(embedded) {
   window.addEventListener("carrot:languagechange", updateText);
   window.addEventListener("load", updateText, {once: true});
   if (!embedded) window.addEventListener("carrot:pagechange", event => remember(event.detail.page));
-  installOverview(doc, translate);
+  if (embedded) installOverview(doc, translate);
+  else {
+    const page = byId("pageOverview"), original = [...page.childNodes];
+    try { home = installConsole(page, {navigate, toggleTheme}); }
+    catch (error) {
+      // Keep every page reachable even when the simplified home cannot start.
+      console.error("[management] simplified home failed", error);
+      page.replaceChildren(...original);
+      installOverview(doc, translate);
+    }
+  }
   if (embedded) window.CarrotCockpitModels = () => directory.select("models");
-  else window.CarrotManagement = route;
+  else {
+    window.CarrotManagement = route;
+    if (home) shell = installShell({navigate, toggleTheme, openHome: section => { window.showPage("overview", true); home.open(section); }});
+  }
   updateText();
 }
 

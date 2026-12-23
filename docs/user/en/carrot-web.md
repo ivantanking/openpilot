@@ -113,6 +113,10 @@ See [Understanding Settings](settings.md) for ranges, units, and a safe tuning o
 
 **Recommended settings** shows the changes before applying them while parked with ignition off. For help, open the paired device in FormosaLink, enable Carrot web on the device and choose **Diagnostics and driving logs → Parked settings assistance**. Select view only or allow individual changes to compatible settings. The owner can revoke access at any time. Permissions expire after 15 minutes or on disconnection. Log sharing remains separate.
 
+### Vehicle values and distance
+
+**Service** on the home page shows the 12 V battery voltage measured by the device, the traction battery of an electric car or the fuel level of others, and distances. The 12 V value needs a connected harness and turns red below 11.8 V. The energy level appears only where its CAN signal has been verified, currently the fuel level of the Hyundai Custin; other cars show that it is not readable yet. The last trip runs from starting the car to turning it off, moves below 100 m are ignored. The total counts only driving with assistance, split into speed and steering, speed only and steering only. While the accelerator overrides the speed control, the distance counts as steering only. Distances are measured from the vehicle speed, start with this version and stay on the device in `/data/carrot/vehicle_distance.json`.
+
 ### Error diagnosis and repair
 
 Open **Tools → Error diagnosis and repair** after updating/restarting the device. Request/tool/script failures and an active Vision connection failure trigger a debounced read-only check, at most once per 30 seconds in a visible tab. A tab-local 12-item error buffer expires after 15 minutes; diagnostic failures cannot trigger a loop. The previous setting write is never replayed.
@@ -151,6 +155,11 @@ If N16's USB bridge rejects PCIe bus setup during startup, the eGPU model stays
 disabled for that boot. Park, confirm the eGPU has power, and fully reboot the
 comma device. Existing reports of this specific failure qualify for the same
 file checks and startup inference test. Check the eGPU status card for the active model.
+
+A remotely started car (such as Hyundai/Kia/Genesis remote parking) can report ignition without powering the eGPU. This is
+shown as **eGPU WAIT**, not as an error. The internal model drives meanwhile. Once the eGPU has had power for 5 seconds, the
+selected model is prepared in the background and takes over when the car is stopped or you steer. Models that cannot be
+prepared in the background load in P with driving assistance off. No extra ignition cycle is needed.
 
 Jetson runtimes with automatic power setup select the board's installed NVIDIA
 `MAXN_SUPER` profile at startup and configure its clocks. Power-mode selection
@@ -319,3 +328,7 @@ Selecting Traditional Chinese (`zh-tw`) loads the 212 per-setting reference page
 Open Device → FormosaLink (C3X) or Settings → FormosaLink (C4) for independent QR pairing. `FormosaLinkEnabled` defaults on for the background agent; pairing remains required. `FormosaLinkRemoteWeb` is a separate, default-off local grant for the full native Carrot web, including its existing tools and terminal. It requires fresh parked/ignition-off state and closes when permission, ownership or state expires. `FormosaLinkRemoteSettings` does not grant full web access. The portal's Carrot adapter reports health; setting edits use Carrot's own web validation. The Live section provides owner-leased wide-road/driver MJPEG video. Update the device and IIS backend together; see [deployment and limits](../../../formosalink/docs/CARROT_REMOTE.md).
 
 Active navigation shares the cockpit equally with the driving view. In portrait the map appears below the driving view. The standard 3D quality setting can render up to 1920 × 1080, subject to viewport size and device pixel density. The optional OSM layer shows road centerlines. Camera and vehicle observations supply the lane markings.
+
+**OSM surroundings in dynamic 3D** (`vision_osm_world`, on by default) draws the real roads, buildings, water and green areas around the car in the cockpit's 3D view and moves them with the car. It needs a GPS fix of 15 m or better. The installed offline map is used first. Without it, the device requests the tiles around the car from OpenStreetMap, which reveals the approximate area to that service, and keeps up to 256 MB of them so that roads driven before also work offline. Building heights are illustrative. The view is a display only; the model and driving assistance do not use it. Turn it off in the web view settings.
+
+Download the offline map from **Offline maps** on the web home page. It uses the device's current network (about 180 MB for Taiwan) and can be cancelled. **Import a map file** accepts a Shortbread `.mbtiles` you downloaded yourself. All web pages now share the home page's title bar and bottom bar.

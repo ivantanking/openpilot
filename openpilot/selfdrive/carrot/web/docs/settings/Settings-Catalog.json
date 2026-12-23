@@ -1,7 +1,7 @@
 {
-  "catalogCommit": "0d284150531c4fe197efb617a7a037edfef2aaf0",
-  "contentHash": "a7ff3c36317742e4cc5f0209316b9b1aab6d15e46dc78930e285af3563e71448",
-  "generatedAt": "2026-12-17T17:03:32Z",
+  "catalogCommit": "10126d3589ceeaeac3423a4bb5eed36a27a346d6",
+  "contentHash": "07ee00d2b443641395bfd63cd4d8114058a4157db500bb5497eeaf5ff73b81ca",
+  "generatedAt": "2026-11-12T00:00:00Z",
   "locales": [
     "ko",
     "en",
@@ -213,13 +213,21 @@
       "bytes": 1466,
       "hash": "686ff62d2d2a224293e639798adb54ab02d7f13fc0d51475bd79beaa61a452af"
     },
+    "EN-EV6-angle-servo.md": {
+      "bytes": 1677,
+      "hash": "8f7be44392af9fc24ada566434dcbccc1fb9faed8411767dc9792717c4eed52c"
+    },
+    "EN-EV6-servo-learning.md": {
+      "bytes": 1521,
+      "hash": "e5dc647e8c5904625c7524b215f778bfe9291b34c670c9b271fd325cfe773e63"
+    },
     "EN-Enable-Carrot-Vision.md": {
       "bytes": 2512,
       "hash": "deb76ee85fd12c196b0feadad1394e3e3c4277428a43a54ee5c6922d14b86fc3"
     },
     "EN-Enable-Corner-radar(0).md": {
-      "bytes": 2534,
-      "hash": "6c9d23e7a226c0c1a8d6b5d82c0ad962a53b2f617a81a6e740ce46902ffc094c"
+      "bytes": 2647,
+      "hash": "ba82f2d88cafea59cf06d5a563351938cecf13c7d795bbed57ba466f1e1112e0"
     },
     "EN-Enable-Driver-Monitoring-(Exception).md": {
       "bytes": 1700,
@@ -289,6 +297,10 @@
       "bytes": 1606,
       "hash": "26cb2384ab285e3da463602c4c5bb47a710cdb27f5e4666d5ff7c4e068ec1f42"
     },
+    "EN-HKG-speed-based-steering-torque.md": {
+      "bytes": 1571,
+      "hash": "02a15e3d8303e562a25446ba5f15f8d2d1891ae93a62b335ad8d5f2343945c9c"
+    },
     "EN-HYUNDAI-LDWS-ONLY-CAR(0).md": {
       "bytes": 1928,
       "hash": "d7f70381ebf28222a98b28dc470ceb54eb10ac3fdcfcfc448fe9c97e562e4829"
@@ -308,6 +320,10 @@
     "EN-Kia-low-speed-turn-response.md": {
       "bytes": 1401,
       "hash": "32b78dd37bd50fde64611695d4472bfed8781ce104695435ab150554855292c7"
+    },
+    "EN-Kia-taco2-steering-torque-(experimental).md": {
+      "bytes": 1411,
+      "hash": "a4dc8ea5fe68a8d8b00d835e5968a0a9933db45ceebb5c95cf32c7f8f83263f9"
     },
     "EN-LATMPC.AccelCost(120).md": {
       "bytes": 2169,
@@ -486,8 +502,8 @@
       "hash": "cf4e58b41ee329c73eb0a4b45393bedb30da05ea493b1afcdc7e9be97b15b53f"
     },
     "EN-PowerOffTime(min).md": {
-      "bytes": 1842,
-      "hash": "21afff923fbe90ff557bcd8bfc177952584d83d9653e92a632c16db84743c000"
+      "bytes": 1896,
+      "hash": "8345849dc2e4e25c4214809ce09df977595082866a84de573a5160e257ff7dbc"
     },
     "EN-Radar-Left-Right-Inversion.md": {
       "bytes": 2282,
@@ -500,6 +516,10 @@
     "EN-Record-RoadCam.md": {
       "bytes": 1905,
       "hash": "17dfdfbd24de8c71f975450f198ba7db6bbcd9a5b152a8ca70c673d877eab8dd"
+    },
+    "EN-Reset-EV6-servo-learning.md": {
+      "bytes": 1315,
+      "hash": "31c0f0d450efe7da697bcf2eabe1f1e5a189b2c350d4ac1b8662f8feaa264b99"
     },
     "EN-Right-lane-change-distance-before-a-turn-(m).md": {
       "bytes": 2964,
@@ -566,8 +586,12 @@
       "hash": "0cfc7d9c5095ba1b84e6f0f4a568259554f8d552056264cbd57884bb8c1a3f2d"
     },
     "EN-Show-nearby-objects-on-the-Kia-cluster.md": {
-      "bytes": 1715,
-      "hash": "cdafcc804a164a2226724c28573cf71721fad1700248075c98f999429057bb2d"
+      "bytes": 1767,
+      "hash": "3c2a2c03a5072571641442babf6180a7e33fec3a4c83b4505d1dfa0042a4b715"
+    },
+    "EN-Sorento-HUD-three-lane-view-in-standby-(experimental).md": {
+      "bytes": 1420,
+      "hash": "52e5c403abdf2a9b0027d3b29b1657186bec3ec646235ab1502e3d8c264a06fa"
     },
     "EN-Sound-Language.md": {
       "bytes": 1595,
@@ -745,9 +769,25 @@
       "bytes": 2575,
       "hash": "e9064a3f5fd18127f2b2376b913ebd5e5eb75af1c16280fe8009392150119a21"
     },
+    "KO-EV6-서보-자동-학습.md": {
+      "bytes": 1668,
+      "hash": "7e6ab179e1c96baa1d0074b2cd33419d3f265af4802b19eeec3e6faebe8adee3"
+    },
+    "KO-EV6-서보-학습-초기화.md": {
+      "bytes": 1355,
+      "hash": "3670b63c4adc555f556d09cc444d7bbfa1ec0f7e81fffdd3b5ab3630ef9259d0"
+    },
+    "KO-EV6-조향각-서보.md": {
+      "bytes": 1787,
+      "hash": "bf640b46d1d754a1f9104f3e566db9d6a93910e0e113c32ac5e05d9479cd7b65"
+    },
     "KO-HDP-사용(CCNC).md": {
       "bytes": 1931,
       "hash": "7684d7e561765a8e0e23f7302b5773b3bb317779ce1aab5343fd64efd85be489"
+    },
+    "KO-HKG-속도-구간-조향-토크.md": {
+      "bytes": 1650,
+      "hash": "7597ec3235609ef7750f1e0d4a78911af7763fe846765d73884dc07fa82a6532"
     },
     "KO-HYUNDAI-LDWS-ONLY-CAR(0).md": {
       "bytes": 2007,
@@ -913,9 +953,17 @@
       "bytes": 1430,
       "hash": "5a7c70016a6b6b0f51fc63244b8db21004f9be54c9f8c810a4165fa2f843721c"
     },
+    "KO-기아-taco2-조향-토크-(실험).md": {
+      "bytes": 1406,
+      "hash": "b45c5e1861bf04d58ce2c785c5fcdff56bda3112f5660b2288c2a07471f6fde0"
+    },
     "KO-기아-계기판에-주변-물체-표시.md": {
-      "bytes": 1814,
-      "hash": "b2a18d145c545f4e197b0300c68011b3d328285d8779112d79a4328a9fc8110b"
+      "bytes": 1861,
+      "hash": "44ed7c43ad0c67b41913122bb56620f2007b76f57afbbf7b8827f211591d947f"
+    },
+    "KO-기아-저속-회전-응답.md": {
+      "bytes": 1495,
+      "hash": "0b571dbb59801a5b97cb34af25bc31d90b979f694b56aa2fd233e45cd28b285b"
     },
     "KO-기아-저속-회전-응답.md": {
       "bytes": 1495,
@@ -1053,6 +1101,10 @@
       "bytes": 1668,
       "hash": "c272aa56dc0f1de37b33d14b9c9f0f62bf32dc52f1f056b2637d7a9b1f4f0778"
     },
+    "KO-쏘렌토-HUD-3차로-상시-표시-(실험).md": {
+      "bytes": 1471,
+      "hash": "c357c103e576e56e08f77f88981aae9df5cfa8e8561917a4e358441afe7c7f61"
+    },
     "KO-안전벨트감지안함.md": {
       "bytes": 2033,
       "hash": "7b81ea8da72ad45367df99a533cfe0f83604877300485e614d4e10fbaf87408b"
@@ -1142,8 +1194,8 @@
       "hash": "8a58c57d7d11ce78439c6709a513badb22f1a241ec0ed478f27f0b8ae90174fd"
     },
     "KO-자동전원OFF(분).md": {
-      "bytes": 1924,
-      "hash": "8e838c785b64ddf2b8e09bad3e48467fd4e079e5149ebe80788df5188678cc82"
+      "bytes": 1984,
+      "hash": "ff2902d6e2112f436e584912a8640c8d39ed8017ac172c528f8774cd7aa1c513"
     },
     "KO-자동조향일시중지각도(300).md": {
       "bytes": 2388,
@@ -1238,8 +1290,8 @@
       "hash": "f8fe1fedd68ff4edc742903555d6c56e260b2d3cde46867ac6b50b2674258ac5"
     },
     "KO-코너레이더-사용(0).md": {
-      "bytes": 2780,
-      "hash": "d469889fa75bbcd411d52e73839fda5033228962e58e824cdeec4c3614ebf1ec"
+      "bytes": 2883,
+      "hash": "bfccd1efe0e4aca8a68644fd60889755ae2e78434eb464a5844c8f3df1c322b2"
     },
     "KO-크루즈-길게-누르기-속도-단위.md": {
       "bytes": 1995,
@@ -1362,8 +1414,8 @@
       "hash": "cf252cd5e267e23e89b3ed9a3beb8339cca6e3f5708b9d9e9da208a15c8d423f"
     },
     "Settings-Catalog.md": {
-      "bytes": 111923,
-      "hash": "2be2fc7a6a92eb4c31726b7599c3ba746145b72a8e2e73a91150a52902939116"
+      "bytes": 115893,
+      "hash": "0c69d0756a485d810499c98a18d20488fe55c233ec387419437ab197d5700b85"
     },
     "ZH-ATC-自动转向控制.md": {
       "bytes": 2106,
@@ -1401,6 +1453,14 @@
       "bytes": 2240,
       "hash": "dc26808f84138f78a1593b0e67210125af9472c46eb69441629910ac41d0e8e6"
     },
+    "ZH-EV6-伺服自动学习.md": {
+      "bytes": 1514,
+      "hash": "0d0426735a27ca1deacec4cc861a438268f7041caac96840d7a4d2df5917cf1d"
+    },
+    "ZH-EV6-角度伺服.md": {
+      "bytes": 1600,
+      "hash": "7f43589427cab1a843541a130ae6a4263c72bbdbb48c190512b0b49d7c1cf32d"
+    },
     "ZH-External-HUD-Camera-View-Mode(0).md": {
       "bytes": 1490,
       "hash": "cf2c02f3ed1ad00f4ea0c6680891ead1aace06f27c38c936403f1a4ea21c63b0"
@@ -1412,6 +1472,10 @@
     "ZH-External-HUD-Panel-Layout(0).md": {
       "bytes": 1506,
       "hash": "ba44a82c931978b58d26248f43b5afc45b14232ca23d46dbb592473cb587282f"
+    },
+    "ZH-HKG-分段转向扭矩.md": {
+      "bytes": 1519,
+      "hash": "7376628c6f478aefeb70c8ac403ba6e916ac6571a9884122b2fa3c998ffbe01e"
     },
     "ZH-LFA-按钮模式(0).md": {
       "bytes": 1191,
@@ -1444,6 +1508,10 @@
     "ZH-Parked-SPAS-indicator-test.md": {
       "bytes": 2253,
       "hash": "a87319f51509ed49617475a189d1644c0f7c23cc07d52e576453ac4b651e01c8"
+    },
+    "ZH-Sorento-HUD-三车道常驻显示(实验).md": {
+      "bytes": 1403,
+      "hash": "5e4bd23c7ec2f593a9074a0d5e5742c60f1c56d7ce6d1fd8f514f6dc88798ac5"
     },
     "ZH-TW-ATC-自動轉向控制.md": {
       "bytes": 2109,
@@ -1481,6 +1549,14 @@
       "bytes": 2243,
       "hash": "3ca7d83d2d441c79b8e72dcbed85dc4da9375f6bdd36dba16a9227f643ed46ef"
     },
+    "ZH-TW-EV6-伺服自動學習.md": {
+      "bytes": 1526,
+      "hash": "0d9f37abf114dfbca31dfb0b2825123d203cb2ed36334aa21b12572ff7c09d2c"
+    },
+    "ZH-TW-EV6-角度伺服.md": {
+      "bytes": 1618,
+      "hash": "e3a218b150234a797d6ff1af2f7177eb73b6af813a0b86401186f2918e50c720"
+    },
     "ZH-TW-External-HUD-Camera-View-Mode(0).md": {
       "bytes": 1889,
       "hash": "1ec7001231c52dd46e22e8751219614e6b472dd6e16a3083becb1dd2db002157"
@@ -1492,6 +1568,14 @@
     "ZH-TW-External-HUD-Panel-Layout(0).md": {
       "bytes": 1509,
       "hash": "0dc53b2c849a21bffe6f03989bd147390590e864d39a3253cc056700b8fe251f"
+    },
+    "ZH-TW-HKG-分段轉向扭力.md": {
+      "bytes": 1519,
+      "hash": "5db317dec891d16adfb19355807477e82386bd377fc57b9d72fb65c574884d51"
+    },
+    "ZH-TW-Kia-taco2-轉向扭力(實驗).md": {
+      "bytes": 1378,
+      "hash": "bbf10717a8ac0cf644a7663c0a22e9ef2b0de6a16d429bf9857ce0e0e7592876"
     },
     "ZH-TW-Kia-低速入彎跟隨.md": {
       "bytes": 1397,
@@ -1528,6 +1612,10 @@
     "ZH-TW-Parked-SPAS-indicator-test.md": {
       "bytes": 2256,
       "hash": "bfbc7218408bafa968afa9f80bd8caefb67eb9ea3dc11f157dd810dd0672d27f"
+    },
+    "ZH-TW-Sorento-HUD-三車道常駐顯示(實驗).md": {
+      "bytes": 1414,
+      "hash": "0b5440dbc5874e2a2fca8407b64ea7307ddeab63cca8a029762a5a4446fa33d2"
     },
     "ZH-TW-Tesla-自動滾輪調速.md": {
       "bytes": 2818,
@@ -1626,8 +1714,8 @@
       "hash": "ef77fad1504b165ba5676bfee5f52a6c896b7cc08ffb776deba4a3790402a62d"
     },
     "ZH-TW-在-Kia-原廠儀表顯示周遭物件.md": {
-      "bytes": 1679,
-      "hash": "b42853ec7e4ba773d5fcd056a1f546b2d30e184224faf7991b5df3364bbbbe0d"
+      "bytes": 1739,
+      "hash": "3b8d8278f532e1f9cad8371e745d61304f18769848e12e0b98e3381f0098cea7"
     },
     "ZH-TW-地圖彎速輔助.md": {
       "bytes": 1222,
@@ -1796,6 +1884,10 @@
     "ZH-TW-橫向MPC運動代價(7).md": {
       "bytes": 1939,
       "hash": "f6a7c1232f3f06d0b8f6dd9245e432ea3e52849bbcef8ea9cf9ed4434118147e"
+    },
+    "ZH-TW-清除-EV6-伺服學習.md": {
+      "bytes": 1288,
+      "hash": "c1b89a1f7b63b87928fa87c7a4c5c70adcc262c997546169275f7293aa679002"
     },
     "ZH-TW-特斯拉-CAN-紅燈停車.md": {
       "bytes": 3040,
@@ -2030,8 +2122,8 @@
       "hash": "c94de9c8d8ba56dca04931c0ce58f449379fe30e2e842f597427d1335a9fcfc4"
     },
     "ZH-TW-開啟角雷達-(0).md": {
-      "bytes": 2331,
-      "hash": "0690d5706b12a3b756fa51394ab072b82e12cdcfa15e2c4d6607c61018c3de2d"
+      "bytes": 2430,
+      "hash": "caeb2b2043845a20b5d4d7f93d6a07b316a3a3c75fb2a7eba6c0ecaf2be4dbdf"
     },
     "ZH-TW-開啟軟體選單.md": {
       "bytes": 1789,
@@ -2042,8 +2134,8 @@
       "hash": "683e23d9f51048f95d386abe0164b9b39fafd5e32cfdc11b5127c716a131a43a"
     },
     "ZH-TW-關機時間-(分鐘).md": {
-      "bytes": 1706,
-      "hash": "afdf2a6b3fe01b2d03ac28b047a99501b69afbc790de539e6c010a3bce3f5587"
+      "bytes": 1744,
+      "hash": "e5c0f1026e55dc1801c39b5b76deb1026ebece256729f6433dde93af70a34e94"
     },
     "ZH-TW-雷達左右反轉.md": {
       "bytes": 2106,
@@ -2162,8 +2254,12 @@
       "hash": "bfc6f92e9f041f913a54ffdb1ea7522733e3f9025b3558627679b240d40811df"
     },
     "ZH-关机时间-(分钟).md": {
-      "bytes": 1270,
-      "hash": "281c5ab3c2285a01489fe261ccc3806ecb5c18ea5b2a1af99ed6f1b0ac750f41"
+      "bytes": 1308,
+      "hash": "067d5f8dcd432d9bbd0a43855516a43d2dbb982377ce87d50e8d630d20ca86d0"
+    },
+    "ZH-前摄像头限速牌上限(实验).md": {
+      "bytes": 1374,
+      "hash": "189a7625f96b8b8c38f91c53000f7323e1d8852e1dcf6d9b0b0c28f7ed409d57"
     },
     "ZH-前摄像头限速牌上限(实验).md": {
       "bytes": 1374,
@@ -2222,8 +2318,8 @@
       "hash": "00f0684c4b68e78a9c657552894fcbced80f158eddcfe50cf84adeb6841d1ea4"
     },
     "ZH-在起亚原厂仪表显示周围物体.md": {
-      "bytes": 1692,
-      "hash": "b0ebb46eb37aae091c98e75aeed26c1e218c6390ddb2cbcb02e25001f9ce3425"
+      "bytes": 1746,
+      "hash": "ce9ba4f0ebee735d494b2a9ab65f2f0a0bee9cb556dc6a2cd61b78873969f7b7"
     },
     "ZH-地图弯速辅助.md": {
       "bytes": 1216,
@@ -2358,8 +2454,8 @@
       "hash": "1412798ebe9d6e40cfbb954c61e59d1c8e799a81fda62c9a003f2a836f6ab72e"
     },
     "ZH-开启角雷达-(0).md": {
-      "bytes": 1594,
-      "hash": "ab023b48786e1cd98badf860966f657b3cde0d1558c6dcc6fb4aec1d486ca01e"
+      "bytes": 1697,
+      "hash": "b87195b79d98a336cf7f5c7c04675132c6abd8b2fd66d65c73b66feb9ba344f6"
     },
     "ZH-开启软件菜单.md": {
       "bytes": 1050,
@@ -2489,6 +2585,10 @@
       "bytes": 1176,
       "hash": "aea116f385103a36f7490569efe37b63cbf9dfd0959fe0447f44181056b8710c"
     },
+    "ZH-清除-EV6-伺服学习.md": {
+      "bytes": 1288,
+      "hash": "a64c40cf8fcc52ad953831e529afd065f14f38d2f3ed50540797a0e96b92399c"
+    },
     "ZH-特斯拉-CAN-红灯停车.md": {
       "bytes": 3025,
       "hash": "dd9770db1a17a52660dc39ee026826dfc6630aebaed175441278126f96a686fe"
@@ -2609,6 +2709,10 @@
       "bytes": 1190,
       "hash": "7397f2459c04d83fd3a76b1b900928db239dd71938ded4ba1456c283cf3fe082"
     },
+    "ZH-起亚-taco2-转向扭矩(实验).md": {
+      "bytes": 1376,
+      "hash": "ad8b43a23a197d496eb75261152a851603df40d6fbd8c1fc64b54e1457ced9e6"
+    },
     "ZH-起亚低速入弯跟随.md": {
       "bytes": 1400,
       "hash": "312d0eeb35ed99ac6332ad5e4fb1c2c2c206bc92e933ca7058f1ab641e277d04"
@@ -2719,8 +2823,8 @@
     }
   },
   "review": {
-    "current": 31,
-    "needs_review": 138
+    "current": 30,
+    "needs_review": 145
   },
   "schemaVersion": 1,
   "settings": {
@@ -4775,31 +4879,31 @@
       "locales": {
         "en": {
           "anchor": "EnableCornerRadar",
-          "factsHash": "11ad710bcf1654461da63ae08a41114801a167ed7047b47714dc127528afea7a",
+          "factsHash": "4a6fead27414f7725301420f0e1b91ccf65718b4a15214fcea301763dd5d7a39",
           "page": "EN-Enable-Corner-radar(0).md",
-          "reviewStatus": "current"
+          "reviewStatus": "needs_review"
         },
         "ko": {
           "anchor": "EnableCornerRadar",
-          "factsHash": "6bb2b2249dddeeed0116b111f5781ae72f0e67b55f4afdfae950a73aa92db16a",
+          "factsHash": "fbce52422fab1af5c52e42e958888602d707b0f4024216ed893ab554d9e1d082",
           "page": "KO-코너레이더-사용(0).md",
-          "reviewStatus": "current"
+          "reviewStatus": "needs_review"
         },
         "zh": {
           "anchor": "EnableCornerRadar",
-          "factsHash": "4e0a01f35c9c9604da0eb04f87f4176525f446f3491c66c12d94935f0509c79c",
+          "factsHash": "694518eb40809ecf819f4b56e0b8374a24a5dfb33a5f60d13aadda258b11ea3d",
           "page": "ZH-开启角雷达-(0).md",
           "reviewStatus": "needs_review"
         },
         "zh-tw": {
           "anchor": "EnableCornerRadar",
-          "factsHash": "cdcf3e11de560b6dabaa94b1d3f1511f0a64c7ecad74df97981d6f9ac4076b2c",
+          "factsHash": "1135bd6a7c60a309c667b848ee5d8efb94825d9d9250608cf907a34e694f1672",
           "page": "ZH-TW-開啟角雷達-(0).md",
           "reviewStatus": "needs_review"
         }
       },
       "reviewStatus": "needs_review",
-      "semanticHash": "f3344cc43f62d863ecb64a7db5ee5dc1890061598ea1a111001723780943390c"
+      "semanticHash": "c4c461957c0a073c434bd9542fc050ee7d185f8263be02f94b8068faa033db12"
     },
     "EnableRadarTracks": {
       "group": "VEH_RADAR",
@@ -4831,6 +4935,99 @@
       },
       "reviewStatus": "needs_review",
       "semanticHash": "0aab8f5fa0c29c37fd4b650cd2a25ffe0451f1c62b9f8fcbcb386721f8c81218"
+    },
+    "Ev6AngleServo": {
+      "group": "STEER_FEEL",
+      "locales": {
+        "en": {
+          "anchor": "Ev6AngleServo",
+          "factsHash": "fe4bc292923b26424d41fdc35b8a3e8e1b8caa5b3bc55b9d3a2f08c22889b986",
+          "page": "EN-EV6-angle-servo.md",
+          "reviewStatus": "needs_review"
+        },
+        "ko": {
+          "anchor": "Ev6AngleServo",
+          "factsHash": "59a904bf534c98607e1e92457d6e1626366eb0fa352021c435178af4c28d1096",
+          "page": "KO-EV6-조향각-서보.md",
+          "reviewStatus": "needs_review"
+        },
+        "zh": {
+          "anchor": "Ev6AngleServo",
+          "factsHash": "8cb8fa88ad6e3349f9e799b767657de8fe31decf2c4af7408bfbe2e39452733c",
+          "page": "ZH-EV6-角度伺服.md",
+          "reviewStatus": "needs_review"
+        },
+        "zh-tw": {
+          "anchor": "Ev6AngleServo",
+          "factsHash": "085a8fad59630b6b0b666fe8d8060fc74b449d3d5a6b5a87cf3ae31fcc75f3c4",
+          "page": "ZH-TW-EV6-角度伺服.md",
+          "reviewStatus": "needs_review"
+        }
+      },
+      "reviewStatus": "needs_review",
+      "semanticHash": "a2d6709d044e3aacb335d848b72d628aafa6c2d589d192f21503a5f1ff16476d"
+    },
+    "Ev6ServoLearning": {
+      "group": "STEER_FEEL",
+      "locales": {
+        "en": {
+          "anchor": "Ev6ServoLearning",
+          "factsHash": "1c6ae85d72705ac7f29c04fe2e3802dfe8fcfde3c8788e7aa47b1e1368911159",
+          "page": "EN-EV6-servo-learning.md",
+          "reviewStatus": "needs_review"
+        },
+        "ko": {
+          "anchor": "Ev6ServoLearning",
+          "factsHash": "bbb403deae6e79ceac32d1630eb2c1bc9ff3e98c8486766f52a7fcb3b72a9dec",
+          "page": "KO-EV6-서보-자동-학습.md",
+          "reviewStatus": "needs_review"
+        },
+        "zh": {
+          "anchor": "Ev6ServoLearning",
+          "factsHash": "2b39df465ac315a08d5c3a18969e35585513ffb712e70094b8ab4ee061e41dc6",
+          "page": "ZH-EV6-伺服自动学习.md",
+          "reviewStatus": "needs_review"
+        },
+        "zh-tw": {
+          "anchor": "Ev6ServoLearning",
+          "factsHash": "eed728f3f1ce931b77cba9aa30b36cd81d6a45b4d5d9cf0e22b016efc25135c0",
+          "page": "ZH-TW-EV6-伺服自動學習.md",
+          "reviewStatus": "needs_review"
+        }
+      },
+      "reviewStatus": "needs_review",
+      "semanticHash": "dd1fc848d1fea7cd759e9a28b68503ccd1649d161b289b9266cf1a1e12498fb2"
+    },
+    "Ev6ServoLearningReset": {
+      "group": "STEER_FEEL",
+      "locales": {
+        "en": {
+          "anchor": "Ev6ServoLearningReset",
+          "factsHash": "8ff524cb18cce68a59e92df90c739080cd32ded6bee56c48e7225d37b7c2d382",
+          "page": "EN-Reset-EV6-servo-learning.md",
+          "reviewStatus": "needs_review"
+        },
+        "ko": {
+          "anchor": "Ev6ServoLearningReset",
+          "factsHash": "d005fa460d274113d67863b97ba2e76b4b77119f6fd8361e1765eee6d2af47aa",
+          "page": "KO-EV6-서보-학습-초기화.md",
+          "reviewStatus": "needs_review"
+        },
+        "zh": {
+          "anchor": "Ev6ServoLearningReset",
+          "factsHash": "117b544029abb7d386bd25ef80fd7109f4ed4c7abff213487d0b50ed68459bca",
+          "page": "ZH-清除-EV6-伺服学习.md",
+          "reviewStatus": "needs_review"
+        },
+        "zh-tw": {
+          "anchor": "Ev6ServoLearningReset",
+          "factsHash": "2dadd4b85a8ec6af0e7e403ed2930b7a60ddfafc1f3040c5dd8711a014db41ae",
+          "page": "ZH-TW-清除-EV6-伺服學習.md",
+          "reviewStatus": "needs_review"
+        }
+      },
+      "reviewStatus": "needs_review",
+      "semanticHash": "b1cfd66a22e0265e2dbe45cdab082fe9399f7ac70ed6a3a76a2279f835e170ed"
     },
     "FormosaCameraLimit": {
       "group": "DAILY_DRIVING",
@@ -5147,31 +5344,93 @@
       "locales": {
         "en": {
           "anchor": "KiaClusterSceneObjects",
-          "factsHash": "42a4fe5f5b8b184953d1099b3de67eecbfc90d174f8101a8595900384dba4c4a",
+          "factsHash": "e7cee97d9ca8e69bf3c993b1ccc78d42e0bbc19a77cc49504b1d83885424d2bd",
           "page": "EN-Show-nearby-objects-on-the-Kia-cluster.md",
-          "reviewStatus": "current"
+          "reviewStatus": "needs_review"
         },
         "ko": {
           "anchor": "KiaClusterSceneObjects",
-          "factsHash": "06150fa815b292f5bfadc76b6913c55b1803aeb99bc6be691ae6b7491562a16a",
+          "factsHash": "625dcd54540abb4fa1e0f88fe79bb650b07210313ecb98d46e545b8c01ae37f4",
           "page": "KO-기아-계기판에-주변-물체-표시.md",
-          "reviewStatus": "current"
+          "reviewStatus": "needs_review"
         },
         "zh": {
           "anchor": "KiaClusterSceneObjects",
-          "factsHash": "aaa3f69a2272486e0d522021d776966e0bfa7080e2f99ab3ee7f3d3cd97fe260",
+          "factsHash": "cea62eb61666ba50e2c04f3713bd0b9337c5b83009f5ece1be19300ef2f62f04",
           "page": "ZH-在起亚原厂仪表显示周围物体.md",
-          "reviewStatus": "current"
+          "reviewStatus": "needs_review"
         },
         "zh-tw": {
           "anchor": "KiaClusterSceneObjects",
-          "factsHash": "7aba9c1931fa217e0ad680cdfa4450bdcd854b2d4e313ff56c29446d811f07bf",
+          "factsHash": "3364a5720d9fb426f5b67f299ca9cb4224ef9b6be7b76297008b5b4fddab36cf",
           "page": "ZH-TW-在-Kia-原廠儀表顯示周遭物件.md",
-          "reviewStatus": "current"
+          "reviewStatus": "needs_review"
         }
       },
-      "reviewStatus": "current",
-      "semanticHash": "b11b2d7a9e4b1d1a8c8cc226ade4763a22651b1e2e2e760c14c067f985d4f22c"
+      "reviewStatus": "needs_review",
+      "semanticHash": "25d44ec4ea33ec8880b4b418ddb854d0059ab2dbc8cdbe0e5bcbaa57e0f51b22"
+    },
+    "KiaTaco2Torque": {
+      "group": "STEER_TORQUE_LIMIT",
+      "locales": {
+        "en": {
+          "anchor": "KiaTaco2Torque",
+          "factsHash": "05072854fb54276b81eeb6d33d514b231b0c8ba89c1278407423049eaddfbcf2",
+          "page": "EN-Kia-taco2-steering-torque-(experimental).md",
+          "reviewStatus": "needs_review"
+        },
+        "ko": {
+          "anchor": "KiaTaco2Torque",
+          "factsHash": "fd4db8cb25c872d87d37447683e965c9d42cee064ff566c5d72fc126ad2978ff",
+          "page": "KO-기아-taco2-조향-토크-(실험).md",
+          "reviewStatus": "needs_review"
+        },
+        "zh": {
+          "anchor": "KiaTaco2Torque",
+          "factsHash": "7831016c0388ebc60b313c9a76f04aeeecf16d4128fea3ae4f4feadb8a28f4ea",
+          "page": "ZH-起亚-taco2-转向扭矩(实验).md",
+          "reviewStatus": "needs_review"
+        },
+        "zh-tw": {
+          "anchor": "KiaTaco2Torque",
+          "factsHash": "ee390e00f76f8d3f6e66cece6fb88cbfffc4f6c3bfe43590f339aa04e4bf81be",
+          "page": "ZH-TW-Kia-taco2-轉向扭力(實驗).md",
+          "reviewStatus": "needs_review"
+        }
+      },
+      "reviewStatus": "needs_review",
+      "semanticHash": "4de4bc724f45c527af1b27bb6c6050eb1a812bc250f14196ab69fb128a57406d"
+    },
+    "KiaTurnInAssist": {
+      "group": "STEER_FEEL",
+      "locales": {
+        "en": {
+          "anchor": "KiaTurnInAssist",
+          "factsHash": "60b2b8f4a7382d83df4a42477580cae1d098ae324c6e8897bd4dfc88dabadb60",
+          "page": "EN-Kia-low-speed-turn-response.md",
+          "reviewStatus": "needs_review"
+        },
+        "ko": {
+          "anchor": "KiaTurnInAssist",
+          "factsHash": "81bd24d9c303ff6564ba41386792d6f8364466cadce17d3de6b6f6fdf3de8f8f",
+          "page": "KO-기아-저속-회전-응답.md",
+          "reviewStatus": "needs_review"
+        },
+        "zh": {
+          "anchor": "KiaTurnInAssist",
+          "factsHash": "14f78f0eab8de2f9d2cf746ee9c8f7cc57eeb9d354b5ab9fbc98edff0dd95a25",
+          "page": "ZH-起亚低速入弯跟随.md",
+          "reviewStatus": "needs_review"
+        },
+        "zh-tw": {
+          "anchor": "KiaTurnInAssist",
+          "factsHash": "54eccf4bfcd1230c149ef372dc668a0c4b2be84203638108c49682717d94614f",
+          "page": "ZH-TW-Kia-低速入彎跟隨.md",
+          "reviewStatus": "needs_review"
+        }
+      },
+      "reviewStatus": "needs_review",
+      "semanticHash": "495e1fce6f7aa4b5758dceee66364e4c5a59b474be54011825a6728159cf6691"
     },
     "KiaTurnInAssist": {
       "group": "STEER_FEEL",
@@ -6046,31 +6305,31 @@
       "locales": {
         "en": {
           "anchor": "MaxTimeOffroadMin",
-          "factsHash": "445fe36a942e40231de6da1e1ea554f9e630b3c98593a05d17f644d2f1b15cd8",
+          "factsHash": "292d94cbdee307daf62d054388b3760922ee0874c14973059ecf090e40e36e99",
           "page": "EN-PowerOffTime(min).md",
-          "reviewStatus": "current"
+          "reviewStatus": "needs_review"
         },
         "ko": {
           "anchor": "MaxTimeOffroadMin",
-          "factsHash": "73ad2d34f944d0a65d5d88e2affc8a01b1e4e31e419af52ab3d19dddb33ead62",
+          "factsHash": "8a41a61092f440f2704e8b0140037b973c4a0e635cbc3106d03556d46fd38af2",
           "page": "KO-자동전원OFF(분).md",
-          "reviewStatus": "current"
+          "reviewStatus": "needs_review"
         },
         "zh": {
           "anchor": "MaxTimeOffroadMin",
-          "factsHash": "bc6d05ca01cd1a471ee02082f11b037b0ad01a5e7e4c2ca9a43f8d5d170b7b54",
+          "factsHash": "67bda1fe50ead171caa9e262a63431e7e3a35f14df2e21c7c3ae99332071a2e1",
           "page": "ZH-关机时间-(分钟).md",
           "reviewStatus": "needs_review"
         },
         "zh-tw": {
           "anchor": "MaxTimeOffroadMin",
-          "factsHash": "67f833e12db20d236ffb71821086d33f81447c78274cf713cc0d9b372a9d4d5c",
+          "factsHash": "2571537fd6fd2b6edd0e29d904cef3a19f44688b0da8094a917463d3d8030830",
           "page": "ZH-TW-關機時間-(分鐘).md",
           "reviewStatus": "needs_review"
         }
       },
       "reviewStatus": "needs_review",
-      "semanticHash": "3c6bd1ba89c52b9eb29c02d193878767c4a527a2cd122355fc4d67ca6d8eeaa8"
+      "semanticHash": "baeb101c2d2f649aec2b02881b95a7e5fd959fb9048a53309e33281db60eec05"
     },
     "ModelDesireIndicator": {
       "group": "STEER_LANECHANGE",
@@ -7188,6 +7447,37 @@
       "reviewStatus": "needs_review",
       "semanticHash": "faefc012a681c0434720425d608a2393574213ba2bcc32f6be3bf2d32e939dff"
     },
+    "SorentoHudThreeLane": {
+      "group": "VEH_HYUNDAI",
+      "locales": {
+        "en": {
+          "anchor": "SorentoHudThreeLane",
+          "factsHash": "6bb14fa26d4bf69e2607f04bf81f4f2a076a06202f4de1676cdd66d743a69503",
+          "page": "EN-Sorento-HUD-three-lane-view-in-standby-(experimental).md",
+          "reviewStatus": "needs_review"
+        },
+        "ko": {
+          "anchor": "SorentoHudThreeLane",
+          "factsHash": "290c8030a28ddb0c733ff501c5cc7e0cc82f3be74060914d6406d1ab0cf64c4f",
+          "page": "KO-쏘렌토-HUD-3차로-상시-표시-(실험).md",
+          "reviewStatus": "needs_review"
+        },
+        "zh": {
+          "anchor": "SorentoHudThreeLane",
+          "factsHash": "ae34e95f8b025a6dcbdaa9838cffcd98f1d2028d1b3a6bf2402c539f6e60f7cc",
+          "page": "ZH-Sorento-HUD-三车道常驻显示(实验).md",
+          "reviewStatus": "needs_review"
+        },
+        "zh-tw": {
+          "anchor": "SorentoHudThreeLane",
+          "factsHash": "985b905df4f7e24f2eddbc5dbb27601e2afaaf812ca4944048b4ba4419416bfd",
+          "page": "ZH-TW-Sorento-HUD-三車道常駐顯示(實驗).md",
+          "reviewStatus": "needs_review"
+        }
+      },
+      "reviewStatus": "needs_review",
+      "semanticHash": "6a95d0e092baa1d581532a3acbccc3c719e23075a0ec16e4cfe4a02d8b851477"
+    },
     "SoundLanguageSetting": {
       "group": "SYS_SOUND",
       "locales": {
@@ -7404,6 +7694,37 @@
       },
       "reviewStatus": "needs_review",
       "semanticHash": "3dcdc5b26050ba384382fe8733f365d2de9ff1bc73e56b23703f73b6dce4381b"
+    },
+    "SteerSpeedBands": {
+      "group": "STEER_TORQUE_LIMIT",
+      "locales": {
+        "en": {
+          "anchor": "SteerSpeedBands",
+          "factsHash": "5bccd4895e54922e6bafa3c06419b5071d59b63807bccd29c28dda26c5a0d7bd",
+          "page": "EN-HKG-speed-based-steering-torque.md",
+          "reviewStatus": "needs_review"
+        },
+        "ko": {
+          "anchor": "SteerSpeedBands",
+          "factsHash": "f652ef907b54129c4dd5947ec1d001715750cddf64805eee2cefda16a7fadce6",
+          "page": "KO-HKG-속도-구간-조향-토크.md",
+          "reviewStatus": "needs_review"
+        },
+        "zh": {
+          "anchor": "SteerSpeedBands",
+          "factsHash": "31262b19c934d601242e7cc89a09b225438714db936788b1f38df7a05a76a379",
+          "page": "ZH-HKG-分段转向扭矩.md",
+          "reviewStatus": "needs_review"
+        },
+        "zh-tw": {
+          "anchor": "SteerSpeedBands",
+          "factsHash": "f04357e98646836383dc005b7b7b323e5b5720ca195defb876a1f947fd2f336d",
+          "page": "ZH-TW-HKG-分段轉向扭力.md",
+          "reviewStatus": "needs_review"
+        }
+      },
+      "reviewStatus": "needs_review",
+      "semanticHash": "946562e73df82803c24cc24399254e9095a1470a9f0917fbd687d5c262fffd41"
     },
     "SunnyAutoLongitudinal": {
       "group": "DAILY_DRIVING",

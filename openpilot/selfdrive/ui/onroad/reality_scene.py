@@ -14,6 +14,7 @@ from openpilot.selfdrive.ui.onroad.lane_change_path import LaneChangePath
 from openpilot.selfdrive.ui.onroad.scene_radar_classes import RadarClasses
 from openpilot.selfdrive.ui.onroad.scene_road_paint import WHITE, YELLOW, LaneChangeMarkings, changing_lanes, current_paint, lane_change_paint, read_paint
 from openpilot.selfdrive.ui.onroad.scene_signals import SignalDirection
+from openpilot.selfdrive.ui.onroad.scene_world import WorldView
 from openpilot.selfdrive.ui.scc_lead_monitor import ACCELERATING, LOST, MISMATCH, SccLeadMonitor
 from openpilot.selfdrive.ui.road_markings import lane_dash_segments
 
@@ -137,8 +138,11 @@ def rear_points(car, radar, corners=()):
   return tuple(points)
 
 
+REAR_FRAMING = 10  # m. A distant follower is drawn when in view, without moving the camera back for it.
+
+
 def rear_setback(rear):
-  return max((max(10, abs(x) * 2) - z for z, x in rear), default=0)
+  return max((max(10, abs(x) * 2) - z for z, x in rear if z >= -REAR_FRAMING), default=0)
 
 
 class ChaseFraming:
@@ -170,6 +174,38 @@ class ChaseFraming:
         self.pending_since = None
     self.distance = min(self.target, self.distance + self.PULLBACK_MPS * min(elapsed, .1))
     return self.distance
+
+
+class CompactFraming:
+  """Move the small C4 view back for a close vehicle behind, and return once the road there is clear."""
+  RANGE = 9.  # m behind the front bumper. More distant vehicles stay in the inset.
+  VIEW = 1.   # m, places the followed vehicle just above the lower edge
+  RELEASE_SECONDS = 4.
+
+  def __init__(self, home):
+    self.home = self.distance = home
+    self.session = self.last = self.since = self.seen = None
+
+  def update(self, session, rear, now):
+    if self.session != session or self.last is None or now < self.last:
+      self.session, self.last, self.since, self.seen, self.distance = session, now, None, None, self.home
+    elapsed, self.last = min(now - self.last, .1), now
+    near = [-z for z, _ in rear if -self.RANGE <= z < 0]
+    if near:
+      self.seen = now
+      self.since = now if self.since is None else self.since
+      if now - self.since >= ChaseFraming.CONFIRM_SECONDS:
+        self.distance = max(self.distance, min(max(near) - self.VIEW, self.distance + 6. * elapsed))
+    else:
+      self.since = None
+      if self.seen is not None and now - self.seen >= self.RELEASE_SECONDS:
+        self.distance = max(self.home, self.distance - 3. * elapsed)
+    return self.distance
+
+
+def behind_view(z, camera_z):
+  """Too close to the camera for even its roof to be in the picture."""
+  return z + RADAR_TO_CAMERA - camera_z < 7.
 
 
 def ego_lamps(car):
@@ -381,11 +417,14 @@ class RealityScene:
     self.corner_sides = (False, False)
     self.parking_sectors = ()
     self.corner_frame = None
-    self.framing = ChaseFraming()
+    self.framing = CompactFraming(self.COMPACT_SETBACK) if compact_chase else ChaseFraming()
+    self.wide_framing = ChaseFraming()
     self.rendered_setback = 0.
     self.opening = None
     self.next_style_check = 0
     self.settings_stamp = None
+    self.world = WorldView()
+    self.show_world = True
     self.ego_scale = (1, 1, 1)
     try:
       self.vehicle_scales = json.loads((Path(WEB_DIR) / "src/features/cockpit/vehicle_scales.json").read_bytes())
@@ -402,6 +441,7 @@ class RealityScene:
       if stamp != self.settings_stamp:
         settings = json.loads(path.read_bytes())
         self.ego_scale = self.vehicle_scales.get(settings.get("vision_vehicle_model"), (1, 1, 1))
+        self.show_world = settings.get("vision_osm_world") is not False
         self.settings_stamp = stamp
     except (OSError, ValueError, AttributeError, TypeError):
       self.ego_scale = (1, 1, 1)
@@ -431,7 +471,7 @@ class RealityScene:
       self.lane_session = state.started_frame
       self.radar_classes = RadarClasses()
       self.scene_exposure = None
-    setback = self.COMPACT_SETBACK if close_view else self.framing.update((state.started_frame, model_only), rear, now)
+    setback = (self.framing if close_view or not self.compact_chase else self.wide_framing).update((state.started_frame, model_only), rear, now)
     lane_codes = ()
     if close_view and model_ok and car_ok:
       car = sm["carState"]
@@ -490,6 +530,12 @@ class RealityScene:
       self.key = key
       self.geometry_guard, self.last_geometry = guard, now
     night = self.style["scene_style"] == 1
+    eco = getattr(state, "device_scene_eco", False)
+    if self.show_world and not model_only:
+      self.world.update(now, self.world_camera(rect, self.rendered_setback), sm["modelV2"] if model_ok else None,
+                        night=night, buildings=not eco, period=period)
+    elif self.world.runs:
+      self.world.reset()
     rl.draw_rectangle_gradient_v(
       int(rect.x),
       int(rect.y),
@@ -498,6 +544,7 @@ class RealityScene:
       tint(0x0B1B30 if night else 0xDEEFF5),
       tint(0x294359 if night else 0x758C9F),
     )
+    self.world.draw()
     for item in self.faces:
       if isinstance(item, VehicleStamp):
         rl.draw_texture_pro(self.vehicle_texture, item.source, item.destination, rl.Vector2(0, 0), 0, item.color)
@@ -505,6 +552,9 @@ class RealityScene:
         vertices, color = item
         draw = rl.draw_triangle_strip if isinstance(item, RoadStrip) else rl.draw_triangle_fan
         draw(rl.ffi.addressof(vertices, 0), len(vertices), color)
+    if self.world.runs:
+      rl.draw_text_ex(self.font or rl.get_font_default(), "© OpenStreetMap", rl.Vector2(int(rect.x + 4), int(rect.y + rect.height - 13)), 10, 0,
+                      tint(0xFFFFFF if night else 0x18232F, alpha=120))
     if getattr(state, "device_scene_dim", False):
       rl.draw_rectangle_rec(rect, tint(0x0B1815, alpha=66))
     if not close_view and (model_only or self.objects or self.unplaced):
@@ -549,18 +599,19 @@ class RealityScene:
       return
     if self.inset_map:
       self.draw_map(rect, state, now)
-    if close_view and any(z < 0 for z, _ in rear):
-      # Actual rear ranges use their own top-down scale below the close chase view.
-      w, h = rect.width * .27, rect.height * .105
+    hidden = [(z, x) for z, x in rear if behind_view(z, self.chase_camera(rect, self.rendered_setback)[0])] if close_view else ()
+    if hidden:
+      # Vehicles too far behind for the close chase view, top-down on their own scale.
+      w, h = rect.width * .27, rect.height * .145
       x, y = rect.x + rect.width * .30, rect.y + rect.height - h - 1
       rl.draw_rectangle_rec(rl.Rectangle(x, y, w, h), tint(0x18232F, alpha=230))
       rl.draw_text_ex(self.font or rl.get_font_default(), self.translate("Rear"), rl.Vector2(x+2, y+2), 10, 0, rl.LIGHTGRAY)
       origin = x + w * .62
-      rl.draw_rectangle_rec(rl.Rectangle(origin-2, y+1, 4, 2), rl.WHITE)
-      for z, side in rear:
-        if z < 0:
-          px, py = origin + w * .34 * side / 13, y + 4 + (h - 8) * (-z / 26)
-          rl.draw_rectangle_rec(rl.Rectangle(px-2, py-1.5, 4, 3), tint(0xB0BECA))
+      car_w, car_h = max(5., h * .16), max(8., h * .25)
+      for px, py, color in ((origin, y + 1, rl.WHITE),
+                            *((origin + w * .34 * side / 13, y + car_h + (h - 2 * car_h) * min(1., -z / 26), tint(0xB0BECA)) for z, side in hidden)):
+        rl.draw_rectangle_rounded(rl.Rectangle(px - car_w/2, py, car_w, car_h), .5, 4, color)
+        rl.draw_rectangle_rec(rl.Rectangle(px - car_w*.32, py + car_h*.26, car_w*.64, car_h*.18), tint(0x31404E))
     if car_ok:
       car = sm["carState"]
       # Range-clipped returns establish a side only. Neutral radar arcs in the
@@ -590,6 +641,17 @@ class RealityScene:
     camera_height = half + (4. - half)/self.zoom
     limit = (450*(.97-self.style['vehicle_y']/100)-118)*depth/(740*self.zoom)
     return 1.3-depth/self.zoom, min(camera_height, limit)
+
+  def world_camera(self, rect, setback):
+    """The projection of geometry()'s lane layer for arrays of (x, z, height)."""
+    camera_z, camera_height = self.chase_camera(rect, setback)
+    left, top = self.style['lane_x'] / 100, self.style['lane_y'] / 100
+
+    def to_screen(points):
+      scale = 740 / (points[..., 1] - camera_z)
+      return np.stack((rect.x + rect.width * ((435 + points[..., 0] * scale) / 1000 + left),
+                       rect.y + rect.height * ((118 + (camera_height - points[..., 2]) * scale) / 450 + top)), axis=-1)
+    return camera_z + 1.0, camera_z, to_screen
 
   def geometry(self, rect, model, radar, car_ok=False, lamps=(False, False, False), rear=(), objects=(), model_only=False, *, setback=None,
                lane_codes=(), detailed=False):
@@ -806,7 +868,7 @@ class RealityScene:
             d, y = match[0] + RADAR_TO_CAMERA, match[1]
         classified.append((kind, d, y, *motion))
       objects = classified
-      vehicles = [(z, x) for z, x, _ in available if z >= 0]
+      vehicles = [(z, x) for z, x, _ in available if z >= 0 or not behind_view(z, camera_z)]
       rear = ()
     elif objects:
       vehicles = [(d, y) for d, y in vehicles if not any(abs(d + RADAR_TO_CAMERA - od) < 2 and abs(y - oy) < 1.2 for _, od, oy, *_ in objects)]

@@ -5,16 +5,20 @@ from datetime import datetime, timezone
 from pathlib import Path
 import shutil
 import sqlite3
+import struct
 
 import aiohttp
 from aiohttp import web
 
 from openpilot.common.big_model_catalog import atomic_json
+from openpilot.selfdrive.navigation import versatiles
 from openpilot.selfdrive.navigation.shortbread import COUNTRIES, active_country, database, read_tile
 from ..config import CARROT_DATA_DIR
 
 LIMIT = 1024**3
 RESERVE = 512 * 1024**2
+AUTO_FIRST, AUTO_RETRY = 90, 6 * 3600  # seconds
+AUTO_COUNTRIES = {'Asia/Taipei': 'taiwan', 'Asia/Seoul': 'south-korea'}
 
 
 def inspect_package(path):
@@ -32,6 +36,9 @@ def inspect_package(path):
     if not sample or sample[0][:2] != b"\x1f\x8b":
       raise ValueError("missing vector tiles")
     return {'bounds': bounds, 'minZoom': min_zoom, 'maxZoom': max_zoom}
+
+
+AUTO_TASK = web.AppKey('offline_map_install', asyncio.Task)
 
 
 class OfflineMap:
@@ -86,7 +93,7 @@ class OfflineMap:
         else:
           await self.activate(country, target, info)
           return
-      url = f'https://download.geofabrik.de/{COUNTRIES[country]}/{country}-shortbread-1.0.mbtiles'
+      url = f'https://download.geofabrik.de/{COUNTRIES[country]}/{country}/{country}-shortbread-1.0.mbtiles'
       async with session.get(url, timeout=aiohttp.ClientTimeout(total=1800, sock_read=45)) as response:
         response.raise_for_status()
         self.total = response.content_length or 0
@@ -110,14 +117,106 @@ class OfflineMap:
             self.received = size
         if not self.received or (self.total and self.received != self.total):
           raise ValueError("incomplete package")
-      self.stage = 'verifying'
-      info = await asyncio.to_thread(installed_info, self.partial)
-      self.partial.replace(target)
-      await self.activate(country, target, info)
+      await self.accept(country, target)
+    except aiohttp.ClientResponseError:
+      await self.extract(session, country, target)  # the package is refused or has moved
     except (OSError, ValueError, KeyError, sqlite3.Error, TimeoutError, aiohttp.ClientError):
       self.stage = 'failed'
     finally:
       self.partial.unlink(missing_ok=True)
+
+
+  def check_space(self, size):
+    if shutil.disk_usage(self.directory).free < size + RESERVE:
+      raise versatiles.Space()
+
+  async def extract(self, session, country, target):
+    """The same map, cut out of the planet file."""
+    self.received = self.total = 0
+    self.partial.unlink(missing_ok=True)
+
+    def progress(received, total):
+      if total > LIMIT:
+        raise ValueError('package too large')
+      if not received or received // 1024**2 != self.received // 1024**2:
+        self.check_space(1.3 * (total - received))
+      self.received, self.total = received, total
+
+    try:
+      await versatiles.extract(session, country, self.partial, progress)
+      await self.accept(country, target)
+    except* versatiles.Space:
+      self.stage = 'space'
+    except* aiohttp.ClientResponseError:
+      self.stage = 'unavailable'
+    except* (OSError, ValueError, KeyError, IndexError, struct.error, sqlite3.Error, TimeoutError, aiohttp.ClientError, EOFError, ImportError):
+      self.stage = 'failed'
+
+  async def accept(self, country, target):
+    self.stage = 'verifying'
+    info = await asyncio.to_thread(installed_info, self.partial)
+    self.partial.replace(target)
+    await self.activate(country, target, info)
+
+  async def receive(self, content, size, country):
+    """A package the user downloaded elsewhere."""
+    target = self.directory / (country + '.mbtiles')
+    self.partial = target.with_suffix('.download')
+    self.received, self.total, self.stage = 0, size, 'uploading'
+    try:
+      self.directory.mkdir(parents=True, exist_ok=True)
+      self.check_space(size)
+      with self.partial.open('wb') as out:
+        async for chunk in content.iter_chunked(256 * 1024):
+          self.received += len(chunk)
+          if self.received > size:
+            raise ValueError('package too large')
+          await asyncio.to_thread(out.write, chunk)
+      if self.received != size:
+        raise ValueError('incomplete package')
+      await self.accept(country, target)
+    except versatiles.Space:
+      self.stage = 'space'
+    except (OSError, ValueError, KeyError, sqlite3.Error, aiohttp.ClientError):
+      self.stage = 'badfile'
+    finally:
+      if self.stage in ('uploading', 'verifying'):
+        self.stage = 'idle'  # the browser went away
+      self.partial.unlink(missing_ok=True)
+
+  async def cancel(self):
+    if self.task and not self.task.done():
+      self.task.cancel()
+      with contextlib.suppress(asyncio.CancelledError):
+        await self.task
+      self.stage = 'idle'
+
+
+def automatic_country(params):
+  """The country to install without being asked, only parked and on an unmetered network."""
+  if params is None:
+    return None
+  try:
+    if not params.get_bool('IsOffroad') or params.get('NetworkMetered') is not False:
+      return None
+    return AUTO_COUNTRIES.get(params.get('TimezoneName'))
+  except Exception:
+    return None
+
+
+async def keep_installed(store, app, first=AUTO_FIRST, retry=AUTO_RETRY):
+  """Maps are offline by default: fetch the country map once, and try again later while the server has none."""
+  wait = first
+  while True:
+    await asyncio.sleep(wait)
+    if await store.metadata() is None and store.stage != 'invalid':
+      country = await asyncio.to_thread(automatic_country, app.get('params'))
+      if country is None:
+        wait = first
+        continue
+      store.start(app['http'], country)
+      await asyncio.wait([store.task])
+    wait = retry
 
 
 def installed_info(path):
@@ -148,6 +247,30 @@ def register(app, directory=None):
     store.start(request.app['http'], country)
     return web.json_response(store.status(), status=202, headers={'Cache-Control': 'no-store'})
 
+  async def upload(request):
+    country = request.query.get('country', 'taiwan')
+    size = request.content_length or 0
+    if (country not in COUNTRIES or request.content_type != 'application/octet-stream' or not 0 < size <= LIMIT
+        or request.headers.get('Sec-Fetch-Site') == 'cross-site'):
+      raise web.HTTPBadRequest()
+    await store.metadata()
+    if store.task and not store.task.done():
+      raise web.HTTPConflict()
+    store.task = asyncio.create_task(store.receive(request.content, size, country))
+    try:
+      await store.task
+    except asyncio.CancelledError:
+      store.task.cancel()
+      raise
+    ok = store.stage == 'idle'
+    return web.json_response(store.status() | {'ok': ok}, status=200 if ok else 422, headers={'Cache-Control': 'no-store'})
+
+  async def cancel(request):
+    if request.headers.get('Sec-Fetch-Site') == 'cross-site':
+      raise web.HTTPBadRequest()
+    await store.cancel()
+    return web.json_response(store.status(), headers={'Cache-Control': 'no-store'})
+
   async def tile(request):
     try:
       z, x, y = (int(request.match_info[k]) for k in ('z', 'x', 'y'))
@@ -161,13 +284,24 @@ def register(app, directory=None):
       return web.Response(status=204, headers=headers)
     return web.Response(body=data, content_type='application/vnd.mapbox-vector-tile', headers={**headers, 'Content-Encoding': 'gzip'})
 
-  async def stop(_):
+  async def begin(app):
+    app[AUTO_TASK] = asyncio.create_task(keep_installed(store, app))
+
+  async def stop(app):
+    if task := app.get(AUTO_TASK):
+      task.cancel()
+      with contextlib.suppress(asyncio.CancelledError):
+        await task
     if store.task and not store.task.done():
       store.task.cancel()
       with contextlib.suppress(asyncio.CancelledError):
         await store.task
 
+  if directory is None:
+    app.on_startup.append(begin)
   app.on_cleanup.append(stop)
   app.router.add_get('/api/navigation/offline', status)
   app.router.add_post('/api/navigation/offline', install)
+  app.router.add_post('/api/navigation/offline/upload', upload)
+  app.router.add_delete('/api/navigation/offline/download', cancel)
   app.router.add_get('/api/navigation/offline/tiles/{z:\\d+}/{x:\\d+}/{y:\\d+}.pbf', tile)

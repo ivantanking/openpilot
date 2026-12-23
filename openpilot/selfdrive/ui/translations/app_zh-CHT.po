@@ -2642,6 +2642,12 @@ msgstr "可切換前方攝影機、原有動態 3D 或模型感知畫面。"
 msgid "Check Hyundai harness selection"
 msgstr "請確認現代／起亞線束設定"
 
+msgid "Harness not recognized"
+msgstr "無法確認線束配置"
+
+msgid "Check the harness connection and selection"
+msgstr "請停車檢查線束接頭與線束設定"
+
 msgid "Possible junction"
 msgstr "可能的路口"
 
@@ -3232,3 +3238,24 @@ msgstr "下載失敗 · 重試"
 
 msgid "Park to test"
 msgstr "停車後測試"
+
+msgid "Auto power off"
+msgstr "自動關機"
+
+msgid "auto power off"
+msgstr "自動關機"
+
+msgid "When car is off"
+msgstr "熄火後直接關機"
+
+msgid "{} h"
+msgstr "{} 小時"
+
+msgid "{} min"
+msgstr "{} 分鐘"
+
+msgid "How long the device stays on after the car is turned off. Updates and uploads need this time. A low car battery turns it off earlier."
+msgstr "熄火後裝置保持開機的時間。更新與上傳都在這段時間進行；車輛電瓶電力過低時會提早關機。"
+
+msgid "Evaluation only · Parked replay required"
+msgstr "僅供評估 · 需先停車回放測試"
