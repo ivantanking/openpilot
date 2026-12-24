@@ -688,30 +688,6 @@ class RealityScene:
                        rect.y + rect.height * ((horizon + (camera_height - points[..., 2]) * scale) / 450 + top)), axis=-1)
     return camera_z + 1.0, camera_z, to_screen
 
-  def chase_camera(self, rect, setback):
-    # Dolly towards the ego sprite's centre, keeping its screen anchor stable.
-    # At high magnification lift the framing just enough to keep its bumper visible.
-    if self.zoom == 1. or self.compact_chase:
-      return -8 - setback, 4.
-    depth = 9.3 + setback
-    length, _, height = self.ego_scale
-    half = 1.3 * (.75 * height + .25 * length) * self.style['vehicle_size']/100 * 200/256
-    half *= rect.width * .45 / max(1., rect.height)
-    camera_height = half + (4. - half)/self.zoom
-    limit = (450*(.97-self.style['vehicle_y']/100)-118)*depth/(740*self.zoom)
-    return 1.3-depth/self.zoom, min(camera_height, limit)
-
-  def world_camera(self, rect, setback):
-    """The projection of geometry()'s lane layer for arrays of (x, z, height)."""
-    camera_z, camera_height = self.chase_camera(rect, setback)
-    left, top = self.style['lane_x'] / 100, self.style['lane_y'] / 100
-
-    def to_screen(points):
-      scale = 740 / (points[..., 1] - camera_z)
-      return np.stack((rect.x + rect.width * ((435 + points[..., 0] * scale) / 1000 + left),
-                       rect.y + rect.height * ((118 + (camera_height - points[..., 2]) * scale) / 450 + top)), axis=-1)
-    return camera_z + 1.0, camera_z, to_screen
-
   def geometry(self, rect, model, radar, car_ok=False, lamps=(False, False, False), rear=(), objects=(), model_only=False, *, setback=None,
                lane_codes=(), detailed=False):
     v = self.style
