@@ -1,11 +1,12 @@
 // Simplified home: vehicle status, five sections and a dock. One column on phones, two on tablets, three on wide screens.
 import { resolveVehicleSkin } from "../cockpit/vehicle.js";
 import { diagnosticText } from "../tools/diagnostics/messages.js";
+import { createGpuIconControl } from "../../shared/web/gpu_icon.js";
 import { consoleText as t } from "./console_text.js";
 import { createVehicleView, homeVehicle } from "./vehicle_view.js";
-import { attentionChecks, harnessChoices, modelRows, modelSummary, powerChoices, powerLabel, resourceValues, steeringGroups, stepValue, updateState, vehicleRows } from "./console_model.js";
+import { FULL_BRANDS, attentionChecks, harnessChoices, modelRows, modelSummary, powerChoices, powerLabel, resourceValues, steeringGroups, stepValue, updateState, vehicleProfiles, vehicleRows } from "./console_model.js";
 
-const SECTIONS = [["car", "car-front"], ["model", "boxes"], ["maps", "signpost-split"], ["software", "cloud-download"], ["diagnostics", "heart-pulse"], ["advanced", "sliders"]];
+const SECTIONS = [["car", "car-front"], ["model", "boxes"], ["maps", "signpost-split"], ["screen", "display"], ["software", "cloud-download"], ["diagnostics", "heart-pulse"], ["advanced", "sliders"]];
 const REGIONS = { taiwan: "TW", "south-korea": "KR", andorra: "AD", luxembourg: "LU" };
 const MAP_BUSY = { downloading: "mapDownloading", uploading: "mapUploading", verifying: "mapVerifying" };
 const NAMES = new Set(SECTIONS.map(([name]) => name));
@@ -41,7 +42,7 @@ const confirm = (message, title, confirmLabel) => window.appConfirm(message, { t
 
 export function installConsole(page, { navigate, toggleTheme }) {
   const media = window.matchMedia(WIDE);
-  const state = { section: null, size: "small", query: "", vehicle: undefined, values: {}, library: undefined, models: null,
+  const state = { section: null, size: "small", query: "", vehicle: undefined, profiles: undefined, values: {}, library: undefined, models: null,
     maps: undefined, country: null, steering: undefined, draft: {}, bandDraft: null, bandRow: 0, git: undefined, info: null, resources: null, checks: undefined, updating: null, busy: false };
   const signatures = new Map();
   let active = false, generation = 0, controller = null, timer = null, lastVehicle = 0;
@@ -111,6 +112,25 @@ export function installConsole(page, { navigate, toggleTheme }) {
   const parked = () => state.vehicle?.offroad === true;
   const parkedNote = () => state.vehicle === null ? note(t("offline"), "warn") : state.vehicle && !parked() ? note(t("needOff"), "warn") : null;
 
+  function profiles() {
+    const value = state.profiles;
+    if (!value) return null;
+    const locked = !parked() || state.busy, rows = vehicleProfiles(value);
+    const row = item => h("div", { class: "tc-row" },
+      h("span", item.new ? { "data-tone": "warn" } : {}, item.name, h("small", {}, item.new ? t("profileNew") : [item.model, item.active ? null : item.date ? item.date.toLocaleDateString() : t("profileNever")].filter(Boolean).join(" · "))),
+      h("span", { class: "tc-row__actions" }, item.active && !item.new ? h("strong", { class: "tc-value", "data-tone": "good" }, t("profileActive")) : null,
+        item.active ? null : action(t("profileUse"), () => void changeProfile("load", item, t("confirmProfileUse", { name: item.name })), { disabled: locked }),
+        action(t(item.new ? "profileKeep" : "profileRename"), () => void nameProfile(item), { disabled: locked, primary: item.new }),
+        action(t("profileRemove"), () => void changeProfile("remove", item, t("confirmProfileRemove", { name: item.name })), { disabled: locked })));
+    const save = value.present && !value.present.saved && value.vehicles.length < value.limit;
+    return card(h("h3", {}, t("profiles")), note(t("profilesHelp")),
+      rows.length ? h("div", { class: "tc-row" }, h("span", {}, t("profilesAuto")), segments(t("profilesAuto"), [[true, t("profileOn")], [false, t("profileOff")]], value.auto,
+        on => void sendProfile({ action: "auto", on }), locked)) : note(t("profileNone")),
+      ...rows.map(row), save ? h("div", { class: "tc-row" }, h("span", {}, value.present.platform.replaceAll("_", " ")),
+        action(t("profileSave"), () => void nameProfile(null), { primary: true, disabled: locked })) : null,
+      !value.present && !rows.length ? note(t("profileDrive")) : null);
+  }
+
   /* ---- sections ---- */
   const draw = {
     car() {
@@ -122,10 +142,11 @@ export function installConsole(page, { navigate, toggleTheme }) {
       return [
         parkedNote(),
         card(h("div", { class: "tc-row" }, h("span", {}, t("vehicle"), h("small", {}, identity() || t("noCar"))), picker),
-          known && fact(t("features"), t(v.brand === "hyundai" ? "full" : "basic")),
+          known && fact(t("features"), t(FULL_BRANDS.includes(v.brand) ? "full" : "basic")),
           known && v.brand === "hyundai" && fact(t("platform"), v.canfd ? (v.hda2 ? "HDA2" : "HDA1") : t("classic")),
           known && fact(t("longitudinal"), v.longitudinal === "openpilot" ? "openpilot" : t("stock")),
           fact(t("harness"), t("harness_" + v.harness), { ok: "good", mismatch: "bad" }[v.harness])),
+        profiles(),
         ...(known && !v.canfd ? [] : [
           card(h("h3", {}, t("connector")), segments(t("connector"), [2, 0, 1].map(id => [id, t("hda_" + id)]), v.settings.CanfdHDA2,
             choose("CanfdHDA2", "connector"), !parked() || state.busy), note(t("connectorHelp"))),
@@ -187,6 +208,16 @@ export function installConsole(page, { navigate, toggleTheme }) {
         window.setWebSettingByKey && card(h("h3", {}, t("mapScene")), segments(t("mapScene"), [[true, t("on")], [false, t("off")]], scene, value => void setScene(value), state.busy)),
         note("© OpenStreetMap contributors"),
       ];
+    },
+    screen() {
+      if (!window.setWebSettingByKey) return [note(t("offline"))];
+      const control = createGpuIconControl(document, {
+        get: key => window.getWebSettingByKey?.(key),
+        set: async values => { for (const [key, value] of Object.entries(values)) await window.setWebSettingByKey(key, typeof value === "number" ? String(value) : value); },
+        device: () => state.values?.DeviceType,
+        labels: { title: t("gpuIconOnly"), wheel: t("wheelIcon"), both: t("bothIcons"), together: t("iconsTogether"), apart: t("iconsApart"), smaller: t("less"), larger: t("more"), reset: t("reset"), saved: t("gpuIconSaved"), failed: t("saveFailed"), note: t("gpuIconHelp") },
+      });
+      return [card(h("h3", {}, t("gpuIcon")), control.element)];
     },
     software() {
       const update = updateState(state.git);
@@ -334,6 +365,18 @@ export function installConsole(page, { navigate, toggleTheme }) {
       await loadVehicle();
     });
   }
+  const sendProfile = body => guarded(async () => {
+    try { await request("/api/vehicle/settings", { body }); toast(t("saved"), "success"); }
+    catch { toast(t("profileFailed"), "error"); }
+    await loadVehicle();
+  });
+  async function changeProfile(name, item, question) {
+    if (await confirm(question, t("profiles"), t(name === "load" ? "profileUse" : "profileRemove"))) await sendProfile({ action: name, id: item.id });
+  }
+  async function nameProfile(item) {
+    const name = await window.appPrompt(t("profileName"), { title: t("profiles"), defaultValue: item ? item.name : state.profiles.present.platform.replaceAll("_", " ") });
+    if (name?.trim()) await sendProfile(item ? { action: "rename", id: item.id, name } : { action: "save", name });
+  }
   async function saveModel(field, value, name) {
     if (!await confirm(t("confirmModel", { name }), t("model"))) return;
     await guarded(async () => {
@@ -375,6 +418,7 @@ export function installConsole(page, { navigate, toggleTheme }) {
   }
   async function installUpdate() {
     if (!parked() || !await confirm(t("confirmUpdate"), t("install"), t("install"))) return;
+    let installed = false;
     await guarded(async () => {
       state.updating = { active: true };
       render();
@@ -392,11 +436,13 @@ export function installConsole(page, { navigate, toggleTheme }) {
         const result = job.result || job;
         if (result.ok === false) throw new Error(result.error || job.error || "");
         state.updating = { message: t("updated") };
+        installed = true;
       } catch (error) {
         state.updating = { failed: true, message: [t("updateFailed"), error.message].filter(Boolean).join("：") };
       }
       state.git = await quiet("/api/tools/git_status?force=1");
     });
+    if (installed) await restartDevice(t("restartNow"));
   }
   const powerTime = () => state.values.MaxTimeOffroadMin == null ? null : Number(state.values.MaxTimeOffroadMin);
   async function savePower(minutes) {
@@ -414,21 +460,23 @@ export function installConsole(page, { navigate, toggleTheme }) {
       catch (error) { toast(error.message, "error"); }
     });
   }, { disabled: !parked() || state.busy });
-  const restartButton = () => action(t("restart"), async () => {
-    if (!parked() || !await confirm(t("confirmRestart"), t("restart"), t("restart"))) return;
+  async function restartDevice(question) {
+    if (!parked() || !await confirm(question, t("restart"), t("restart"))) return;
     await guarded(async () => {
       try { await request("/api/reboot", { body: {} }); toast(t("restarting")); }
       catch (error) { toast(error.message, "error"); }
     });
-  }, { disabled: !parked() || state.busy });
+  }
+  const restartButton = () => action(t("restart"), () => restartDevice(t("confirmRestart")), { disabled: !parked() || state.busy });
 
   /* ---- data, only while the page is visible ---- */
   async function loadVehicle() {
     const version = generation, signal = controller?.signal;
-    const [vehicle, params] = await Promise.all([quiet("/api/vehicle/summary", signal),
+    const [vehicle, profiles, params] = await Promise.all([quiet("/api/vehicle/summary", signal), quiet("/api/vehicle/settings", signal),
       quiet("/api/params_bulk?names=CarName,CarSelected3,GitBranch,GitCommit,GitCommitDate,Version,DeviceType,MaxTimeOffroadMin", signal)]);
     if (version !== generation) return;
     state.vehicle = vehicle;
+    state.profiles = profiles;
     if (params?.values) state.values = params.values;
     lastVehicle = Date.now();
   }
@@ -511,8 +559,8 @@ export function installConsole(page, { navigate, toggleTheme }) {
     carState.dataset.tone = v ? (v.offroad ? "" : "good") : "";
     if (!section) return;
     title.textContent = t(section);
-    const inputs = { car: [v, state.values], model: [v?.offroad, state.library?.selector && { ...state.library.selector, runtime: null }, state.models?.length, state.library === null],
-      maps: [state.maps, state.country, window.getWebSettingByKey?.("vision_osm_world")], software: [v, state.values, state.git, state.updating], diagnostics: [state.info, state.resources, state.checks], advanced: [v?.offroad, v?.brand, state.steering, state.draft, state.bandDraft, state.bandRow] }[section];
+    const inputs = { car: [v, state.values, state.profiles], model: [v?.offroad, state.library?.selector && { ...state.library.selector, runtime: null }, state.models?.length, state.library === null],
+      maps: [state.maps, state.country, window.getWebSettingByKey?.("vision_osm_world")], screen: [state.values?.DeviceType], software: [v, state.values, state.git, state.updating], diagnostics: [state.info, state.resources, state.checks], advanced: [v?.offroad, v?.brand, state.steering, state.draft, state.bandDraft, state.bandRow] }[section];
     if (!changed("pane", [section, state.busy, document.documentElement.lang, window.LANG, inputs]) && !force) return;
     // Polling must not take the focus, search text or scroll position away.
     const focus = body.contains(document.activeElement) ? [...body.querySelectorAll("button,a,input,summary")].indexOf(document.activeElement) : -1;

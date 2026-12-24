@@ -5,7 +5,9 @@ import pyray as rl
 from dataclasses import dataclass
 from openpilot.common.constants import CV
 from openpilot.common.forced_offroad import fresh
+from openpilot.selfdrive.ui.gpu_icon import GpuIconSize
 from openpilot.selfdrive.ui.layout_profile import device_layout
+from openpilot.selfdrive.ui.onroad import scene_hud
 from openpilot.selfdrive.carrot.deceleration_source import (
   deceleration_source_presentation,
   external_navigation_connected,
@@ -13,7 +15,7 @@ from openpilot.selfdrive.carrot.deceleration_source import (
 )
 # from openpilot.selfdrive.ui.mici.onroad.torque_bar import TorqueBar # 아이콘에 토크 적용: 토크바 미사용
 from openpilot.selfdrive.ui.mici.onroad import blend_colors
-from openpilot.selfdrive.ui.ui_state import ui_state
+from openpilot.selfdrive.ui.ui_state import UIStatus, ui_state
 from openpilot.system.hardware.usbgpu import usbgpu_badge_state
 from openpilot.system.ui.lib.application import gui_app, FontWeight
 from openpilot.system.ui.lib.multilang import tr
@@ -184,10 +186,15 @@ def speed_label(font, text, size, left, right, anchor, *, centered=False):
 
 class HudRenderer(Widget):
   reality_hud = False
+  scene = None     # the 3D scene under the instruments
+  pane = None      # its part of the screen, the rest shows the map
+  picking = False  # the choice of views is open
 
   def __init__(self):
     super().__init__()
     self._overlay = OverlayLayer(1)
+    self._gpu_icon_size = GpuIconSize()
+    self._scene_hud = scene_hud.SceneHud(True)
     self._overlay_state = None
     self._traffic_light_info = None
     self._cruise_speed_animation_started = 0.0
@@ -310,6 +317,11 @@ class HudRenderer(Widget):
     else:
       self._torque_filter.update(float(-sm['carOutput'].actuatorsOutput.torque))
 
+  @property
+  def theme(self):
+    # A warning darkens the scene, the numbers stay light on it.
+    return scene_hud.theme(not self._can_draw_top_icons or self.scene is None or self.scene.light.night)
+
   def _render(self, rect: rl.Rectangle) -> None:
     """Render HUD elements to the screen."""
     state = self._overlay_state
@@ -317,11 +329,16 @@ class HudRenderer(Widget):
     self._gap = displayed_gap(ui_state.sm, now, ui_state.started_frame)
     self._gear = self._get_gear_text(now)
     key = (state.key if state else None, self._traffic_light_info, self._can_draw_top_icons, self._show_wheel_critical, self.reality_hud,
-           self._gap, self._gear, rect.width)
+           self._gap, self._gear, rect.width, self._gpu_icon_size.scale(now), self._gpu_icon_size.wheel(now), self.theme.night, self.pane.width if self.pane else 0)
     lane_shown = False
     if self.reality_hud or rect.width < 400:
       from openpilot.selfdrive.ui.onroad.reality_scene import draw_scene_instruments
-      lane_shown = draw_scene_instruments(rect, ui_state, HUD_LAYOUT)
+      split = self.reality_hud and self.pane is not None and self.pane.width < rect.width
+      lane_shown = draw_scene_instruments(
+        rect, ui_state, self._scene_hud, pane=self.pane if self.reality_hud else None, scene=self.scene, night=self.theme.night, right_night=True if split else None,
+        gear=self._gear, gap=self._gap, engaged=self._engaged, overriding=ui_state.status == UIStatus.OVERRIDE,
+        signal_state=int(ui_state.sm['longitudinalPlan'].trafficState), remote=self._traffic_light_info,
+        alert=not self._can_draw_top_icons, picking=self.picking)
     elif HUD_LAYOUT["scene_style"]:
       from openpilot.selfdrive.ui.onroad.reality_scene import draw_minimal_hud
       draw_minimal_hud(rect, ui_state, self, HUD_LAYOUT)
@@ -336,16 +353,18 @@ class HudRenderer(Widget):
                      badge_width, self._font_display, 26 if rect.width > 1200 else 19)
 
   def _paint(self, rect: rl.Rectangle) -> None:
-    if not HUD_LAYOUT["scene_style"]:
-      if self.reality_hud or rect.width < 400:
-        self._draw_speed_panel_status(rect, None)
-      else:
-        self._draw_set_speed(rect)
+    if self.reality_hud:
+      self._draw_scene_wheel(rect)
+      self._draw_egpu_badge(rect)
+      return
+    if not HUD_LAYOUT["scene_style"] and rect.width >= 400:
+      self._draw_set_speed(rect)
     self._draw_steering_wheel(rect)
     self._draw_egpu_badge(rect)
 
 
   def _draw_egpu_badge(self, rect: rl.Rectangle) -> None:
+    size = self._gpu_icon_size.scale()
     # Keep runtime state visible while the shared USB hub re-enumerates; a
     # transient missing sysfs sample must not hide loading or failure details.
     if not (ui_state.local_fallback or getattr(ui_state, 'jetlink_badge', None) or getattr(ui_state, 'usbgpu_delivery_badge', None) or
@@ -371,17 +390,21 @@ class HudRenderer(Widget):
          state == "ready" and not any(getattr(ui_state, key, None) for key in
                                       ('jetlink_badge', 'usbgpu_delivery_badge', 'usbgpu_recovery_badge')))):
       from openpilot.selfdrive.ui.onroad.scene_instruments import graphics_card
-      graphics_card(rect, state == "active", compact=True, right=rect.x + rect.width - 12)
+      graphics_card(rect, state == "active", compact=True, right=rect.x + rect.width - (18 if self.reality_hud else 12), size=size)
       return
     if ui_state.local_fallback:
       text, state = tr("Switched to local model"), 'loading'
     font = gui_app.font(FontWeight.DISPLAY) if not text.isascii() else self._font_semi_bold
     font_size = 22
     text_size = measure_text_cached(font, text, font_size)
+    # A long text stays inside the top of the screen.
+    size = min(size, max(1., rect.width * .6 / max(text_size.x, 1.)))
+    font_size = round(font_size * size)
+    text_size = measure_text_cached(font, text, font_size)
     if state == "active" and text_size.x > rect.width * .34:
       text = tr("eGPU")
       text_size = measure_text_cached(font, text, font_size)
-    pad_x, pad_y = 10, 5
+    pad_x, pad_y = 10 * size, 5 * size
     badge_w = text_size.x + pad_x * 2
     badge = rl.Rectangle(
       rect.x + rect.width - badge_w - 24,
@@ -432,6 +455,31 @@ class HudRenderer(Widget):
       bar = rl.Rectangle(rect.x + rect.width - 200 - 38 - width/2, y, width, 3)
       rl.draw_rectangle_rounded(bar, .9, 3, (98, 228, 220, round(245*remaining)))
 
+  def _wheel_size(self) -> float:
+    """The warning wheel is never drawn smaller than normal."""
+    return max(self._gpu_icon_size.wheel(), 1. if self._show_wheel_critical else 0.)
+
+  def _draw_scene_wheel(self, rect: rl.Rectangle) -> None:
+    """Steering state, and the clock and technical values that are switched on, small in the corner."""
+    theme, size = self.theme, self._wheel_size()
+    grown = 15.5 * (size - 1)  # to the right and down, the corner stays
+    self._draw_steering_wheel_icon(self._txt_wheel_critical if self._show_wheel_critical else self._txt_wheel,
+                                   int(rect.x + 28 + 1.5 * grown), int(rect.y + 30 + grown), size=.62 * size, idle=scene_hud.color(theme.soft),
+                                   effort=min(1.5, 2.6 / size))
+    if self.pane is not None and self.pane.width < rect.width:
+      return
+    now, rows = datetime.now(), []
+    if ui_state.show_date_time in (1, 2):
+      rows.append((now.strftime("%H:%M"), 20, theme.ink))
+    if ui_state.show_date_time in (1, 3):
+      rows.append((now.strftime("%m-%d"), 14, theme.soft))
+    if ui_state.show_debug_ui:
+      rows.append((self._get_cpu_temp_text(), 12, theme.soft))
+    y = rect.y + (18 if len(rows) == 1 else 10)
+    for value, font, rgb in rows:
+      scene_hud.text(value, rect.x + 54 + 3.9 * grown, y, font, rgb, weight=FontWeight.BOLD if font == 20 else FontWeight.MEDIUM)
+      y += font + 2
+
   def _draw_steering_wheel(self, rect: rl.Rectangle) -> None:
     wheel_txt = self._txt_wheel_critical if self._show_wheel_critical else self._txt_wheel
 
@@ -440,20 +488,22 @@ class HudRenderer(Widget):
     # pos (TOP-left)
     margin_x = 18
     margin_y = 18
-    pos_x = int(rect.x + margin_x + wheel_txt.width / 2)
-    pos_y = int(rect.y + margin_y + wheel_txt.height / 2 + self._wheel_y_filter.x)
+    size = self._wheel_size()
+    grown = wheel_txt.width / 2 * (size - 1)
+    pos_x = int(rect.x + margin_x + wheel_txt.width / 2 + grown)
+    pos_y = int(rect.y + margin_y + wheel_txt.height / 2 + self._wheel_y_filter.x + grown)
 
-    self._draw_steering_wheel_icon(wheel_txt, pos_x, pos_y)
+    self._draw_steering_wheel_icon(wheel_txt, pos_x, pos_y, size=size, effort=min(1.5, 2.2 / size))
     # Reserve the right status column (128px link badge plus an 8px gap).
-    self._draw_wheel_side_info(wheel_txt, pos_x, pos_y, info_right=rect.x + rect.width - 24 - 128 - 8)
+    self._draw_wheel_side_info(wheel_txt, pos_x + grown, pos_y, info_right=rect.x + rect.width - 24 - 128 - 8)
 
 
-  def _draw_steering_wheel_icon(self, wheel_txt, pos_x: int, pos_y: int) -> None:
+  def _draw_steering_wheel_icon(self, wheel_txt, pos_x: int, pos_y: int, *, size: float = 1., idle=None, effort: float = 1.5) -> None:
     rotation = -ui_state.sm['carState'].steeringAngleDeg
 
     torque_val = abs(self._torque_filter.x)
     # 토크가 0.5 넘어가면 휠 아이콘을 서서히 1.5배까지 키우기
-    scale = float(np.interp(torque_val, [0.5, 1.0], [1.0, 1.5]))
+    scale = float(np.interp(torque_val, [0.5, 1.0], [1.0, max(1., effort)])) * size
     scaled_width = wheel_txt.width * scale
     scaled_height = wheel_txt.height * scale
 
@@ -476,7 +526,7 @@ class HudRenderer(Widget):
       blend_factor = float(np.clip((torque_val - 0.75) * 4.0, 0.0, 1.0))
       wheel_color = blend_colors(green_color, orange_color, blend_factor)
     else:
-      wheel_color = rl.Color(230, 230, 230, int(self._wheel_alpha_filter.x))
+      wheel_color = idle or rl.Color(230, 230, 230, int(self._wheel_alpha_filter.x))
 
     rl.draw_texture_pro(wheel_txt, src_rect, dest_rect, origin, rotation, wheel_color)
     # 당근맨은 틴팅 없이 덧대서 그리기
@@ -492,7 +542,9 @@ class HudRenderer(Widget):
       LANE_TOP_OFFSET = 3
       lane_pos_x = pos_x - self._txt_wheel_lane.width / 2
       lane_pos_y = pos_y - self._txt_wheel_lane.height / 2 - LANE_TOP_OFFSET
-      rl.draw_texture_ex(self._txt_wheel_lane, rl.Vector2(lane_pos_x, lane_pos_y), 0.0, 1.0, wheel_color)
+      if size != 1.:
+        lane_pos_x, lane_pos_y = pos_x - self._txt_wheel_lane.width * size / 2, pos_y - (self._txt_wheel_lane.height / 2 + LANE_TOP_OFFSET) * size
+      rl.draw_texture_ex(self._txt_wheel_lane, rl.Vector2(lane_pos_x, lane_pos_y), 0.0, size, wheel_color)
 
 
   def _get_cpu_temp_text(self) -> str:

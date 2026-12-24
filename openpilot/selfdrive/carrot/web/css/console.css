@@ -90,6 +90,9 @@
 .tc-row + .tc-row, .tc-check-item { border-top: 1px solid var(--tc-line); }
 .tc-row > span { flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; }
 .tc-row small { display: block; font-size: 14px; color: var(--tc-muted); }
+.tc-row > .tc-row__actions { flex: 0 1 auto; display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 6px; }
+.tc-row__actions .tc-button { padding: 8px 14px; }
+@media (max-width: 480px) { .tc-row:has(> .tc-row__actions) { flex-wrap: wrap; row-gap: 4px; } .tc-row > .tc-row__actions { flex: 1 0 100%; justify-content: flex-start; } }
 .tc-value { font-weight: 500; text-align: end; overflow-wrap: anywhere; min-width: 0; }
 .tc-value:not([data-tone]) { color: var(--tc-muted); }
 .tc-headline { font-size: 18px; font-weight: 600; }
@@ -177,3 +180,19 @@
   .tc-bar i { transition: none; }
   .tc-bar--busy i { animation: none; width: 100%; opacity: .5; }
 }
+
+
+/* Size of the eGPU sign on the device screen */
+.gpu-icon-control svg { display: block; width: 100%; max-width: 420px; height: auto; margin: 4px auto 10px; }
+.gpu-icon-control__modes { display: flex; gap: 8px; margin-bottom: 10px; }
+.gpu-icon-control__modes button { flex: 1; min-height: 44px; border-radius: 8px; background: var(--tc-fill); text-align: center !important; }
+.gpu-icon-control__modes button[aria-pressed=true] { background: var(--tc-accent, #3e6ae1); color: #fff !important; }
+.gpu-icon-control__row[hidden] { display: none; }
+.gpu-icon-control__row > span { flex: 1 0 100%; }
+.gpu-icon-control__row + .gpu-icon-control__row { margin-top: 10px; }
+.gpu-icon-control__row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.gpu-icon-control__row input[type=range] { flex: 1 1 140px; min-width: 100px; min-height: 44px; accent-color: var(--tc-accent, #3e6ae1); touch-action: pan-y; }
+.gpu-icon-control__row button { min-width: 44px; min-height: 44px; padding: 0 12px; border-radius: 8px; background: var(--tc-fill); }
+.gpu-icon-control__row button:disabled { opacity: .4; }
+.gpu-icon-control__row output { min-width: 52px; text-align: center; font-variant-numeric: tabular-nums; }
+.gpu-icon-control p { margin: 8px 0 0; font-size: .85em; opacity: .75; }

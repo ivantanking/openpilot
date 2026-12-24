@@ -20,9 +20,23 @@ Under **Driving → Start & Auto → Daily driving**, **Dynamic Experimental Con
 
 Under **Settings → Toggles → Driving view**, choose the configured 3D scene, road camera or 3D model view. The last view draws observed model boundaries, path and leads. Labeled people and vehicles come from the separate ROAD camera detector. A “Possible junction” marker appears when both observed road edges widen and narrow again. It identifies a geometric pattern, and can also appear at other road openings.
 
+The 3D views fill the whole screen. The speed is at the lower left with the speed limit and the set speed above it, one message (navigation, reason for slowing down or lane change) is at the top, and the gear, the following distance, a small eye for driver monitoring and a thin bar for the confidence of the model are at the right. An occupied blind spot colors the whole edge of the screen, a takeover request covers it in red. Tap the screen to choose another view; on C4 a second tap opens the home screen.
+
+The colors switch between day and night by themselves from the light the road camera sees, after about 2.5 seconds so that a bridge does not switch them. With an installed offline map the 3D view also shows tunnels: the entrance ahead, walls and lamps that move with the speed of the car, and the exit. A tunnel begins only when the map has one there and the camera picture gets dark; at night the map alone decides. Its shape is an illustration, not a measurement. When a vehicle follows within 9 m the view rises and moves back to show it, and returns after about 4 seconds without one. Vehicles up to 60 m behind that are not in the picture are shown in a small map at the right.
+
 Enable **Lane centering** to blend toward the midpoint of two reliable lane lines. A blinker, driver steering or missing lane observations returns control to the model path. **Low-speed signaled turns** requests a left or right turn from the model at up to 20 mph with one indicator. Both settings take effect on the next drive. A road map can assist navigation-enabled models when a fresh route and position are available.
 
 While parked, open **Settings → Models**, select an internal model and restart after the download. The selected graph is compiled at boot. CD210 is the fallback. The Hyundai wizard defaults to standard wiring and CAN-FD bus detection. Select camera or ADAS ECU wiring to match the installed harness. In Carrot Web navigation, select an offline country to download or switch its road tiles.
+
+### Settings for several cars
+
+One device can keep separate settings for up to 12 cars. Turn the car on once so it is recognized, turn it off, then choose **Save this car**: on the web home under **Vehicle & harness → Vehicle settings**, in the cockpit app with the car button at the top left, or on the device under **Settings → Vehicle settings**.
+
+At the start of the next drives the device recognizes the car by the CAN messages it sends, saves the settings of the previous car and loads those of the present one. A short note names the car. Nothing changes while driving, and nothing changes when the car is not clearly recognized. A car that was never saved starts with the default settings and is listed as new; name it to keep it.
+
+- Steering, following, curve, button, harness and radar settings follow the car. Language, network, screen, driver monitoring, models and keys belong to the device.
+- Two cars of the same model send the same messages. They can only be told apart by their VIN, which is not read while a car is selected by hand.
+- **Automatic: Off** keeps the present settings in every car. Settings can also be loaded by hand while the car is off.
 
 ## Native display layout
 
@@ -421,6 +435,8 @@ With `CarrotVisionEnabled` on, the external HUD and web camera view can be used 
 | Brightness/on-road view | `ShowCustomBrightness`, `ShowModelView`, `ShowCameraWithCluster` | Brightness, camera/model composition, and the on-device camera while the external HUD is connected |
 | External HUD | `ClusterHud`, `ClusterHudBrightness`, `ClusterHudOrientation`, and related `ClusterHud*` settings | Supported TURZX HUD layout, live brightness, screen rotation, camera, radar, and encoder options |
 
+**Icon sizes on the driving screen** (`device_gpu_icon_size` and `device_wheel_icon_size`, 100 % by default) set the size of the eGPU sign at the top right and of the steering wheel with the carrot on the C3X and C4 screen. **Together** (`device_icons_linked`, on by default) changes both at once, from 60 to 180 %. **Separately** gives each its own size, up to 220 % for the eGPU sign and 180 % for the wheel. Open **Device screen** on the web home page, or **Display and text** in the Formosa cockpit app. The icons on the device follow while you drag. The eGPU sign is only shown on the driving screen with an eGPU connected. Neither icon covers the turn banner, the speed or a warning.
+
 **OSM surroundings in dynamic 3D** (`vision_osm_world`, on by default) draws the real roads, buildings, water and green areas around the car in the cockpit's 3D view and moves them with the car. It needs a GPS fix of 15 m or better. The installed offline map is used first. Without it, the device requests the tiles around the car from OpenStreetMap, which reveals the approximate area to that service, and keeps up to 256 MB of them so that roads driven before also work offline. Building heights are illustrative. The 3D scene on the C3X and C4 screen follows the same switch, but only shows map data that is already on the device. The view is a display only; the model and driving assistance do not use it. Turn it off in the web view settings.
 
 `RainbowMode` defaults off. Enable **Rainbow Road (SP style)** on the device Toggles screen, or search for it in Carrot Web / CarrotAssist. C3/C3X and C4 apply it without restarting, when lateral control is active. Turning it off restores the existing path mode and color. It changes only path fill and preserves geometry, steering, cruise control and alerts. The web / APK rainbow uses the separate `vision_rainbow_lane` display preference.
@@ -544,6 +560,8 @@ See the Wiki [Tuning introduction](https://github.com/ajouatom/openpilot/wiki/Gu
 
 Open **Tools ? Nav Map / ?? ??** in Carrot Web to view the map, search/select a destination, or clear it. Register a Public key under **Settings ? Network ? Mapbox** first; this feature does not need a Secret key. Destinations survive restart. A connected external navigator owns both TBT and route; a missing external route is never replaced with saved Mapbox geometry.
 
+Search and routes work without a network or a key when their data is on the device (`/data/media/0/carrot/routing`). House numbers, shops, stations, streets and crossings of Taiwan are covered. A house number the map does not have shows the nearest one and is marked as approximate; with a Mapbox key it is looked up online instead.
+
 The map is generated onroad with usable position and guidance. USB screen mode `ClusterHudScreenMode=7` displays the same image beside the driving view, on the right. N16 Nav uses navigation inputs on both eGPU and Jetson. Flip Flop, Light speed and Light speed 2 do not support NOO; the internal CD210 and driver-monitoring model are independent. Mapbox search, directions and tiles require network access and a suitable account/key. Search requests use Permanent Geocoding so selected destinations can be saved. See [design and validation limits](../../nav_model_integration_20261012.md).
 # Lead brake lamp observation (trial)
 
@@ -645,7 +663,7 @@ The Chestnut USB bridge can stay connected after the GPU loses 12 V power. Befor
 
 Select **lat2v (Nvidia)** under **Large model · eGPU** on the parked C4 or in Carrot Web. The C4 can download and check the pinned runtime, weights and published RX 9060 graphs while the Chestnut is disconnected. Downloads resume offroad. **Next boot** means the files are prepared and the selection is saved. Keep **Prefer external large model** selected and restart the C4 once. No recorded drive or parked replay is required.
 
-If the selected eGPU model is not in use while the car is on, the eGPU status card in Carrot Web names the cause: **eGPU not detected**, **eGPU USB connection too slow**, or **Waiting for eGPU power**.
+If the selected eGPU model is not in use while the car is on, the eGPU status card in Carrot Web names the cause: **eGPU stopped: vehicle voltage too low**, **eGPU not detected**, **eGPU USB connection too slow**, or **Waiting for eGPU power**. Low voltage means the 12 V supply fell below 11.9 V; the eGPU then stays off until the device restarts.
 
 If lat2v was selected before the C4 booted, the C4 remembers that choice while it prepares the package. A drive started before the package is ready uses the internal model. Once preparation finishes while parked, the next drive can start lat2v on the same boot.
 

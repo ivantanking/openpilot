@@ -6,7 +6,14 @@
       "kind": "bundle",
       "source": "src/entries/cockpit.js",
       "path": "js/generated/cockpit.js",
-      "hash": "ab494c6e642983eccf00d7d2e67ae8a2e27d7e3659b4e7ab83479bd866dc0ef4"
+      "hash": "3e0a8748562fd8a127520479de11740821f12e2177519dc069f5f13e40ad210b"
+    },
+    {
+      "id": "app.cab",
+      "kind": "bundle",
+      "source": "src/entries/cab.js",
+      "path": "js/generated/cab.js",
+      "hash": "1d4d2710c54a7a84c2f9c9ceb46bfcf2c094752428ec6750220339797ba01a90"
     },
     {
       "id": "navigation.offline",
@@ -20,7 +27,7 @@
       "kind": "bundle",
       "source": "src/entries/intersection.js",
       "path": "js/generated/intersection.js",
-      "hash": "506f16b45abe4c7dfae43784722121465accb23f98b70394997bd0f6698b4a61"
+      "hash": "51e4b89650d1caa0b1204e123df0920e6866133b8c13a7f64192be3b296ba975"
     },
     {
       "id": "tools.lane-mapping",
@@ -48,7 +55,7 @@
       "kind": "bundle",
       "source": "src/entries/drive.js",
       "path": "js/generated/drive.js",
-      "hash": "32c7907f5d5c81f0779627108425668c692b8113116715e543cc86ce5ac0701a"
+      "hash": "f506c7bbf08907dc5c3efe05bd727ee6decef7e8e99fd71e50533c2308c8ebe1"
     },
     {
       "id": "replay.runtime",
@@ -69,7 +76,7 @@
       "kind": "bundle",
       "source": "src/entries/tools.js",
       "path": "js/generated/tools.js",
-      "hash": "d1b9880121294af528a4f237a1c6047960e7b9308318ec38673a1fa7ec4f087d"
+      "hash": "e2697e17141d040c1a6cea32b266cb7d8c35b7015463d4d839c028028406e33e"
     },
     {
       "id": "logs.runtime",

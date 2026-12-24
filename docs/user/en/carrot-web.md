@@ -332,6 +332,17 @@ Open Device → FormosaLink (C3X) or Settings → FormosaLink (C4) for independe
 
 Active navigation shares the cockpit equally with the driving view. In portrait the map appears below the driving view. The standard 3D quality setting can render up to 1920 × 1080, subject to viewport size and device pixel density. The optional OSM layer shows road centerlines. Camera and vehicle observations supply the lane markings.
 
+**Icon sizes on the driving screen** (`device_gpu_icon_size` and `device_wheel_icon_size`, 100 % by default) set the size of the eGPU sign at the top right and of the steering wheel with the carrot on the C3X and C4 screen. **Together** (`device_icons_linked`, on by default) changes both at once, from 60 to 180 %. **Separately** gives each its own size, up to 220 % for the eGPU sign and 180 % for the wheel. Open **Device screen** on the web home page, or **Display and text** in the Formosa cockpit app. The icons on the device follow while you drag. The eGPU sign is only shown on the driving screen with an eGPU connected. Neither icon covers the turn banner, the speed or a warning.
+
 **OSM surroundings in dynamic 3D** (`vision_osm_world`, on by default) draws the real roads, buildings, water and green areas around the car in the cockpit's 3D view and moves them with the car. It needs a GPS fix of 15 m or better. The installed offline map is used first. Without it, the device requests the tiles around the car from OpenStreetMap, which reveals the approximate area to that service, and keeps up to 256 MB of them so that roads driven before also work offline. Building heights are illustrative. The view is a display only; the model and driving assistance do not use it. Turn it off in the web view settings.
 
 Download the offline map from **Offline maps** on the web home page. It uses the device's current network (about 180 MB for Taiwan) and can be cancelled. **Import a map file** accepts a Shortbread `.mbtiles` you downloaded yourself. All web pages now share the home page's title bar and bottom bar.
+
+## Cockpit home
+
+`/cockpit`, which the Formosa cockpit app opens, is a full-screen map with five entries: **Map, Driving view, Camera, Music, Settings**. The map shows the streets around the car, the active route, the vehicles the car sees and, in green, the one it follows. It needs the installed offline map or a connection, and a GPS position. Without GPS, as in a tunnel, it continues with the speed and the steering angle for up to 15 minutes and says so.
+
+- The colors follow the ambient light and tunnels of the C3X or C4. **Settings → Cockpit** can fix day or night, set the text size and leave a margin when a car's screen cuts off the edges.
+- Warnings of the device also appear here, a takeover request covers the screen. Music from this page gets quiet meanwhile. The device remains the one that warns; without a connection nothing is repeated here. **Alert sync** turns it off.
+- **Settings → Device** shows the picture of the C3X or C4 while driving and switches its view. **Camera** shows single pictures, a few per second.
+- The earlier cockpit with Live View, lamps and the parked car is under **Settings → Cockpit → Earlier cockpit** or `/cockpit?classic=1`.
