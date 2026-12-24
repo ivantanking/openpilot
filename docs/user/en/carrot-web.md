@@ -115,7 +115,7 @@ See [Understanding Settings](settings.md) for ranges, units, and a safe tuning o
 
 ### Vehicle values and distance
 
-**Service** on the home page shows the 12 V battery voltage measured by the device, the traction battery of an electric car or the fuel level of others, and distances. The 12 V value needs a connected harness and turns red below 11.8 V. The energy level appears only where its CAN signal has been verified, currently the fuel level of the Hyundai Custin; other cars show that it is not readable yet. The last trip runs from starting the car to turning it off, moves below 100 m are ignored. The total counts only driving with assistance, split into speed and steering, speed only and steering only. While the accelerator overrides the speed control, the distance counts as steering only. Distances are measured from the vehicle speed, start with this version and stay on the device in `/data/carrot/vehicle_distance.json`.
+**Service** on the home page shows the 12 V battery voltage measured by the device, the traction battery of an electric car or the fuel level of others, and distances. The 12 V value needs a connected harness and turns red below 11.8 V. The energy level appears only where its CAN signal has been verified, currently the fuel level of the Hyundai Custin. The Kia EV6 is asked for its battery charge once each time the car starts, before driving assistance is available; that value is marked as read at the start and does not follow the drive. It needs the OBD connection of the harness, and without an answer the page says so. Other cars show that it is not readable yet. The last trip runs from starting the car to turning it off, moves below 100 m are ignored. The total counts only driving with assistance, split into speed and steering, speed only and steering only. While the accelerator overrides the speed control, the distance counts as steering only. Distances are measured from the vehicle speed, start with this version and stay on the device in `/data/carrot/vehicle_distance.json`.
 
 ### Error diagnosis and repair
 
@@ -160,6 +160,9 @@ A remotely started car (such as Hyundai/Kia/Genesis remote parking) can report i
 shown as **eGPU WAIT**, not as an error. The internal model drives meanwhile. Once the eGPU has had power for 5 seconds, the
 selected model is prepared in the background and takes over when the car is stopped or you steer. Models that cannot be
 prepared in the background load in P with driving assistance off. No extra ignition cycle is needed.
+
+While the car is on, the eGPU status card also names the cause when the eGPU is not in use: **eGPU not detected**, **eGPU USB
+connection too slow**, or **Waiting for eGPU power** when it is found without a stable 12V supply.
 
 Jetson runtimes with automatic power setup select the board's installed NVIDIA
 `MAXN_SUPER` profile at startup and configure its clocks. Power-mode selection
