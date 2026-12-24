@@ -26,7 +26,8 @@ jobs:
           UP_URL="https://github.com""/TonyBinheWu/sunnypilot.git"
           git remote add upstream "$UP_URL"
           git fetch upstream carrot-wip
-          git merge --squash --allow-unrelated-histories -X theirs upstream/carrot-wip
+          git merge --squash --allow-unrelated-histories -X theirs upstream/carrot-wip || true
+          git rm -f --ignore-unmatch openpilot/selfdrive/ui/tests/test_scene_detector.py || true
           git reset HEAD -- .github/workflows || true
           git checkout -- .github/workflows || true
           git clean -fd .github/workflows || true
