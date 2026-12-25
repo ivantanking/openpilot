@@ -303,54 +303,6 @@ export function createDrivingScene3D(doc,target,{onChange=()=>{},scenery=null,lo
     }
     return out;
   }
-  const clock=()=>target.performance?.now?.()??Date.now();
-  function present(){
-    renderer.autoClear=true;
-    if(mapShown){
-      // The surroundings are a backdrop. Detected vehicles and lanes are never hidden behind a building.
-      renderer.render(surroundings.scene,camera);
-      renderer.autoClear=false;renderer.clearDepth();
-      const sky=scene.background;scene.background=null;ground.visible=false;
-      renderer.render(scene,camera);
-      scene.background=sky;ground.visible=true;
-    }else renderer.render(scene,camera);
-    renderer.autoClear=true;
-  }
-  function presentHud(){
-    if(!hudShown)return;
-    renderer.setViewport?.(0,0,renderWidth,renderHeight);renderer.autoClear=false;renderer.clearDepth();renderer.render(hud,hudCamera);renderer.autoClear=true;
-  }
-  function stopMap(){if(mapFrame!==null)(doc.defaultView||target).cancelAnimationFrame?.(mapFrame);mapFrame=null;}
-  // The scene data arrives ten times a second. In between only the road moves on below the car.
-  function animateMap(){
-    const view=doc.defaultView||target;
-    if(mapFrame!==null||!view.requestAnimationFrame)return;
-    mapFrame=view.requestAnimationFrame(()=>{
-      mapFrame=null;
-      const now=clock();
-      if(!mapShown||!active||closed||lost||!renderer||doc.hidden||now-mapRendered>700)return;
-      if(now-mapPainted>=mapGap){
-        mapPainted=now;
-        try{if(!surroundings.place(now))return;present();presentHud();}catch{return;}
-      }
-      animateMap();
-    });
-  }
-  /** Road between two outlines of the model, metres to the right. */
-  function between(left,right){
-    const out=[],at=(path,x)=>{for(let i=1;i<path.x.length;i++)if(path.x[i-1]<=x&&path.x[i]>=x)return path.y[i-1]+(path.y[i]-path.y[i-1])*(x-path.x[i-1])/(path.x[i]-path.x[i-1]||1);return NaN;};
-    const near=[left?.y?.[0],at(right,left?.x?.[0])];
-    if(left?.x?.[0]>=0&&left.x[0]<4&&near.every(finite)&&near[1]>near[0]){
-      const [l,r]=near,b=left.x[0];for(const [x,y] of [[-12,l],[-12,r],[b,r],[-12,l],[b,r],[b,l]])out.push(x,y,.01);
-    }
-    for(let i=1;i<Math.min(left?.x?.length||0,256);i++){
-      const a=left.x[i-1],b=left.x[i];if(!(a>=0&&b>a&&b<=100))continue;
-      const p=[left.y[i-1],left.y[i],at(right,a),at(right,b)];if(!p.every(finite)||p[2]<=p[0]||p[3]<=p[1])continue;
-      for(const [x,y] of [[a,p[0]],[a,p[2]],[b,p[3]],[a,p[0]],[b,p[3]],[b,p[1]]])out.push(x,y,.01);
-      if(out.length>=(256+18)*18-36)break;
-    }
-    return out;
-  }
   function ribbon(index,path,left,right,color,behind){geometryAt(index,roadRibbon(path,left,right,{behind}),color);}
   return {canvas,render(width,height,data,{night=false,rainbow=false,view=null,skin=null,lamps={},egoMotion={},enabled=true,imageSlots=[],quality='auto'}={}){
     active=enabled&&!doc.hidden;canvas.hidden=!active;if(!active)return false;
