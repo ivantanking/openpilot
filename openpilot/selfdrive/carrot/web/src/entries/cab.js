@@ -276,7 +276,7 @@ const SLOWING=/減速|煞|停|接近|切入|號誌|彎|限速|測速|路口/;
 
 function traffic(at){
   const stamps={modelV2:state.stamp('modelV2'),radarState:state.stamp('radarState'),carState:state.stamp('carState')};
-  return cockpitTraffic(state.get('modelV2'),state.get('radarState'),stamps,at,[],state.get('carState'),intent?.corners,intent?.sceneObjects??null,intent?.signalHeads,intent?.headings);
+  return cockpitTraffic(state.get('modelV2'),state.get('radarState'),stamps,at,[],state.get('carState'),intent?.corners,intent?.sceneObjects??null,intent?.signalHeads,intent?.headings,intent?.standingRadar);
 }
 function frame(at){
   if(paused||document.hidden)return;
@@ -296,8 +296,9 @@ function frame(at){
   }else write($('mapNotice'),'');
   if(scene){
     const box=$('scenePane').getBoundingClientRect(),preview={model,radar:state.get('radarState'),tracks,signals:signalIndicators(intent),displayPath:scenePath(model)};
+    // The buttons cover the lower edge: a vehicle behind has to be seen above them.
     const points=rear(tracks,at),skin=selectedSkin(skins.current(),'auto');
-    scene.render(Math.round(box.width*ratio),Math.round(box.height*ratio),preview,{night,skin,lamps:vehicleLamps(car,!car,at,skin.id),view:{bottomFraction:layout.mode==='tall'?.24:0,...(points.length?{roadOverview:true,rearPoints:points}:{roadOverview:true})}});
+    scene.render(Math.round(box.width*ratio),Math.round(box.height*ratio),preview,{night,rainbow:intentFeed.rainbow(),skin,lamps:vehicleLamps(car,!car,at,skin.id),view:{bottomFraction:layout.mode==='tall'?.24:.17*Math.min(1,-(points[0]?.x||0)/8),...(points.length?{roadOverview:true,rearPoints:points}:{roadOverview:true})}});
   }
 }
 

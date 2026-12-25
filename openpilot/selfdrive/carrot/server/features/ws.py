@@ -121,10 +121,14 @@ def _scene_light(state, sm, now):
 def _scene_status(state):
   from openpilot.cereal import messaging
   from openpilot.common.forced_offroad import fresh
-  from openpilot.selfdrive.ui.driving_intent import SERVICES, CornerVehicles, corner_observations, driving_intent, parking_sectors
+  from openpilot.selfdrive.controls.radar_constants import RADAR_TO_CAMERA
+  from openpilot.selfdrive.ui.driving_intent import SERVICES, CornerVehicles, RadarVehicles, corner_observations, driving_intent, parking_sectors
+  from opendbc.car.moving_contacts import turn_rate
+  from openpilot.selfdrive.ui.onroad.scene_hold import SceneHold
   from openpilot.selfdrive.ui.onroad.scene_objects import cockpit_classifications, signal_hint
   from openpilot.selfdrive.ui.onroad.scene_radar_classes import RadarClasses
   from openpilot.selfdrive.ui.scc_lead_monitor import SccLeadMonitor
+  from openpilot.selfdrive.ui.side_handover import SideHandover, gather
   from openpilot.selfdrive.ui.vehicle_headings import Headings, radar_targets
 
   if 'scene_sm' not in state:
@@ -141,14 +145,25 @@ def _scene_status(state):
   if display['navigation']:
     label, distance = display['navigation']
     display['navigation'] = (translations.get(label) or label, distance)
-  rows, display['sceneTtlMs'], display['signalHeads'], display['signalTtlMs'], stamp = cockpit_classifications(now, with_stamp=True)
+  rows, display['sceneTtlMs'], display['signalHeads'], display['signalTtlMs'], stamp, lenses = cockpit_classifications(
+    now, with_stamp=True, with_lenses=True)
   display['signalHint'], display['signalHintTtlMs'] = signal_hint(sm, now)
   if 'radar_classes' not in state:
     state['radar_classes'] = RadarClasses()
   display['sceneObjects'], display['radarSceneObjects'] = state['radar_classes'].resolve(sm, rows, stamp, now)
   display['light'] = _scene_light(state, sm, now)
+  # The same switch as on the device: the path flows in rainbow colors while it steers.
+  if now >= state.get('rainbow_next', 0.):
+    from openpilot.common.params import Params
+    state['rainbow_next'], state['rainbow'] = now + 2., Params().get_bool('RainbowMode')
+  display['rainbow'] = state['rainbow'] and fresh(sm, 'carControl', .5, now) and sm['carControl'].latActive
   display['corners'] = display['headings'] = ()
   display['parkingSectors'] = ()
+  car = sm['carState'] if fresh(sm, 'carState', .5, now) and sm['carState'].canValid and not sm['carState'].canTimeout else None
+  radar = sm['radarState'] if fresh(sm, 'radarState', .5, now) else None
+  standing = state.setdefault('radar_vehicles', RadarVehicles()).standing(radar, car, now)
+  display['standingRadar'] = sorted(standing)
+  tracks = None
   if (fresh(sm, 'liveTracks', .35, now) and fresh(sm, 'carState', .5, now) and
       sm['carState'].canValid and not sm['carState'].canTimeout):
     tracks = sm['liveTracks']
@@ -169,6 +184,22 @@ def _scene_status(state):
     if tracks.cornerScanMonoTime and now <= tracks.cornerScanMonoTime / 1e9 + .5:
       expires = min(expires, tracks.cornerScanMonoTime / 1e9 + .5)
     display['cornerTtlMs'] = max(0, round((expires - now) * 1000))
+  if car is not None:
+    # A picture is examined every one to two seconds only. Move its objects on until the next one.
+    measured = [(d + RADAR_TO_CAMERA, y) for _, d, y, _ in gather((), radar, standing, display['corners'], car)]
+    if radar is not None:
+      measured += [(lead.dRel + RADAR_TO_CAMERA, -lead.yRel) for lead in (radar.leadOne, radar.leadTwo, *radar.leadsCenter)
+                   if lead.status and lead.radar and lead.radarTrackId not in standing]
+    display['sceneObjects'] = list(state.setdefault('scene_hold', SceneHold()).update(
+      display['sceneObjects'], stamp, lenses, car.vEgo, turn_rate(car.vEgo, car.steeringAngleDeg), now,
+      measured + [(row[1], row[2]) for row in display['radarSceneObjects']]))
+    if display['sceneObjects']:
+      display['sceneTtlMs'] = max(display['sceneTtlMs'], 450)
+    handover = state.setdefault('handover', SideHandover())
+    seen = gather((*display['sceneObjects'], *display['radarSceneObjects']), radar, standing, display['corners'], car)
+    beside = handover.update(seen, car.vEgo, (car.leftBlindspot, car.rightBlindspot), now, front_corners=handover.front_corners(tracks, now))
+    display['radarSceneObjects'] = [*display['radarSceneObjects'],
+                                    *((kind, d + RADAR_TO_CAMERA, y, None, f'handover:{number}', 400, v) for kind, d, y, number, v, _ in beside)]
   return display
 
 

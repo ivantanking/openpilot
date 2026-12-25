@@ -1,3 +1,5 @@
+import {rainbowColor} from './rainbow_path.js';
+import {displayed} from '../../../../cockpit/spacing.js';
 import {inclinedProjection, parkingDistanceText, parkingObservation, parkingWheelTicks} from './parking_environment.js';
 import {signalModel,signalSlots,drawSignal} from './traffic_signal.js';
 import {roadColors,pathChevrons,nearPathSurface,dashedRibbon,nearPathCar,parkingOutline} from './road_scene_style.js';
@@ -171,7 +173,10 @@ export function drawDrivingScene(ctx,width,height,scene,{rainbow=false,text,draw
       });
     });
     const path=camera?.parking?null:(scene.displayPath??model.position);
-    if(rainbow){['#f36d83','#f6b35b','#ece367','#72cba0','#6ab9e9','#a28ade','#d795cf'].forEach((color,i)=>ribbon(path,-.9+i*1.8/7,-.9+(i+1)*1.8/7,color));}
+    if(rainbow)for(let x=0,at=globalThis.performance?.now?.()??Date.now();x<76;x+=2){
+      const a=pathLateral(path,x),b=pathLateral(path,x+2.2);
+      if(a!==null&&b!==null)fillTriangles([x,a-.83,.03,x,a+.83,.03,x+2.2,b+.83,.03,x,a-.83,.03,x+2.2,b+.83,.03,x+2.2,b-.83,.03],rainbowColor(x,at));
+    }
     else {ribbon(path,-.83,.83,palette.path);fillTriangles(nearPathSurface(path),palette.near);}
     if(!rainbow||Number.isFinite(path?.laneChangeFrame))fillTriangles(pathChevrons(path),palette.chevron);
   }
@@ -201,8 +206,8 @@ export function drawDrivingScene(ctx,width,height,scene,{rainbow=false,text,draw
     const outline=parkingOutline(slot.corners);
     if(outline)fillTriangles(outline,'#e9bf72');
   }
-  const objects=scene.tracks?[...scene.tracks]:[...surroundingTargets(scene.radar),...(scene.vision?.objects||[]),...(scene.road?.objects||[])];
-  objects.sort((a,b)=>project.depth?project.depth(b.x,b.y)-project.depth(a.x,a.y):b.x-a.x).forEach(object=>drawSceneObject(ctx,project,{...object,pathFocus:nearPathCar(object,model?.position)},{text,night}));
+  const objects=scene.tracks?[...scene.tracks]:[...surroundingTargets(scene.radar),...(scene.vision?.objects||[]),...(scene.road?.objects||[])].map(o=>({...(camera?.parking?o:displayed(o,{ego:camera?.skinScale?.[0]||1})),pathFocus:nearPathCar(o,model?.position)}));
+  objects.sort((a,b)=>project.depth?project.depth(b.x,b.y)-project.depth(a.x,a.y):b.x-a.x).forEach(object=>drawSceneObject(ctx,project,object,{text,night}));
   if(camera?.parking){
     const wheelProjection=inclinedProjection(project,attitude);
     ctx.strokeStyle='#3289c5';ctx.lineWidth=2;

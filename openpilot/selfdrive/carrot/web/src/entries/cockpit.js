@@ -708,7 +708,7 @@ function displayIntent() {
   // A partial planner response can still carry valid object or navigation
   // updates. Absent measurements can come from fresh compact carState; explicit
   // null is the planner withdrawing that field, including an invalid road sign.
-  return {...compactInstruments(state, performance.now()), ...drivingIntent.read()};
+  return {...compactInstruments(state, performance.now()), ...drivingIntent.read(), rainbow: drivingIntent.rainbow()};
 }
 function disconnect(){
   const w=coreWindow();
@@ -874,7 +874,7 @@ function render(){
     $('kiaLimit').textContent=speedValue(intent?.limitKph);
     $('kiaGear').textContent=validCar?$('gear').textContent:'—';
     const stamps={carState:stamp,modelV2:state.stamp('modelV2'),radarState:state.stamp('radarState')};
-    const traffic=cockpitTraffic(model,radar,stamps,now,[],car,intent?.corners,intent?.sceneObjects ?? null,intent?.signalHeads,intent?.headings);
+    const traffic=cockpitTraffic(model,radar,stamps,now,[],car,intent?.corners,intent?.sceneObjects ?? null,intent?.signalHeads,intent?.headings,intent?.standingRadar);
     const freshModel=!model?._sourceInvalid && Number.isFinite(stamps.modelV2) && now>=stamps.modelV2 && now-stamps.modelV2<=500;
     const night=document.body.classList.contains('night');
     const road=freshModel?model:null;
@@ -892,7 +892,7 @@ function render(){
   $('sceneTurn').hidden=!cue;
   $('sceneTurn').textContent=cue;
   const parkingAssist=coreWindow()?.CarrotWebSettingsState?.vision_parking_assist===true;
-  const preview={model:t.parked&&!parkingAssist?null:model,radar,tracks:cockpitTraffic(model,radar,{modelV2:state.stamp('modelV2'),radarState:state.stamp('radarState'),carState:state.stamp('carState')},at,[],car,intent?.corners,intent?.sceneObjects ?? null,intent?.signalHeads,intent?.headings)};
+  const preview={model:t.parked&&!parkingAssist?null:model,radar,tracks:cockpitTraffic(model,radar,{modelV2:state.stamp('modelV2'),radarState:state.stamp('radarState'),carState:state.stamp('carState')},at,[],car,intent?.corners,intent?.sceneObjects ?? null,intent?.signalHeads,intent?.headings,intent?.standingRadar)};
   const camera=t.parked&&parkingAssist?{...PARKING_VIEW}:null,night=document.body.classList.contains('night');
   vehicleParking.update(!!camera&&coreWindow()?.__CARROT_BOOTSTRAP__?.vehicleParkingScene===true&&!document.hidden&&!paused);
   const observed=vehicleParking.sample();
@@ -911,7 +911,7 @@ function render(){
   preview.displayPath=previewPath(camera?null:preview.model);
   const rearPoints=rearFraming(preview.tracks,at);
   const previewCamera=camera||(rearPoints.length?{roadOverview:true,rearPoints}:null);
-  const rendered=!!preview3d?.render(w,h,preview,{night,view:previewCamera,skin,lamps});
+  const rendered=!!preview3d?.render(w,h,preview,{night,rainbow:drivingIntent.rainbow(),view:previewCamera,skin,lamps});
   c.hidden=rendered;
   if(!rendered)drawDrivingScene(ctx,r.width,r.height,preview,{camera:previewCamera,night,drawEgo:(context,project)=>drawCockpitVehicle(context,project,{skin,lamps}),text:(k,f)=>({scene_kind_person:'行人',scene_kind_motorcycle:'機車',scene_kind_bicycle:'自行車',scene_kind_bus:'公車',scene_kind_truck:'貨車'})[k]||f});
   if(camera)vehicleParking.drawn(observed,preview);

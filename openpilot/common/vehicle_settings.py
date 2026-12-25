@@ -42,7 +42,8 @@ AutoTurnControlRightLaneChange AutoTurnControlSpeedTurn AutoTurnControlTurnEnd A
 CruiseButtonTest1 CruiseButtonTest2 CruiseButtonTest3 CruiseSpeedUnit CruiseSpeedUnitBasic CruiseSpeed1 CruiseSpeed2 CruiseSpeed3 CruiseSpeed4
 CruiseSpeed5 PaddleMode CruiseResLongPressStep CruiseButtonLongDelay AutoCruiseControl SoftHoldOnCancel AutoGasTokSpeed AutoGasCancelSpeed AutoEngage
 SunnyAutoLongitudinal DynamicExperimentalControl SunnyCruisePlanner FormosaCameraLimit SunnyVisionCurve SunnyMapCurve SunnySpeedLimit
-SunnyBlinkerPauseKph SunnyCruiseOnly SunnyLaneCenter SunnyLaneTurn CruiseEcoControl CarrotCruiseDecel CruiseCoastingPercent CarrotCruiseAtcDecel
+SunnyBlinkerPauseKph SunnyCruiseOnly SunnyLaneCenter SunnyLaneTurn SunnyLaneTurnKph
+RoadEdgeLaneChange CruiseEcoControl CarrotCruiseDecel CruiseCoastingPercent CarrotCruiseAtcDecel
 StopDistanceCarrot StoppingAccel MyDrivingMode MyDrivingModeAuto CruiseMaxVals0 CruiseMaxVals1 CruiseMaxVals2 CruiseMaxVals3 CruiseMaxVals4
 CruiseMaxVals5 CruiseMaxVals6 VEgoStopping RadarLatFactor CruiseGapLevels TFollowGap1 TFollowGap2 TFollowGap3 TFollowGap4 LeadAccelResponse
 LeadAccelResponseTF1 LeadAccelResponseTF2 LeadAccelResponseTF3 LeadAccelResponseTF4 DynamicTFollowLC TFollowDecelBoost SpeedTFFactor
@@ -217,7 +218,7 @@ def add(params, state, name, seen, platform='', vin='', *, values=None, new=Fals
   return vehicle
 
 
-# ---- what the screens can do, only while parked ----
+# ---- what the screens can do, only in P or with the ignition off ----
 
 def present_car(params):
   """(messages, platform, VIN) of the car recognized since the device was started, or None."""
@@ -237,7 +238,8 @@ def summary(params, path=None):
 
 
 def act(params, action, *, ident='', name='', on=False, path=None):
-  """save, rename, load, remove or auto. The caller makes sure that the car is parked: the start of a drive writes the same file."""
+  """save, rename, load, remove or auto. The caller makes sure that the car is in P or off, and off for load.
+  The start of a drive writes the same file, but is done with it before the gear is known."""
   state, name = read(path), ' '.join(name.split())[:MAX_NAME]
   if action in ('save', 'rename') and not name:
     raise VehicleSettingsError('name_required')
