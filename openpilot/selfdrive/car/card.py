@@ -20,7 +20,7 @@ from opendbc.car.can_definitions import CanData, CanRecvCallable, CanSendCallabl
 from opendbc.car.carlog import carlog
 from opendbc.car.fw_versions import ObdCallback
 from opendbc.car.car_helpers import get_car
-from opendbc.car.hyundai.cluster_indicators import executing_indicators, sorento_road_limit_kph
+from opendbc.car.hyundai.cluster_indicators import executing_indicators, sorento_road_limit_kph, NavLamp
 from opendbc.car.hyundai.cluster_radar import EV6DisplayCorner180
 from opendbc.car.hyundai.values import CAR as HYUNDAI, HyundaiFlags, kia_hda2_rear_objects
 from opendbc.car.interfaces import CarInterfaceBase
@@ -163,6 +163,7 @@ class Car:
           self.auto_corners = tuple(kia_cluster_scene.auto_receivers(self.CP, self.CI.CC.CAN))
         except (OSError, KeyError) as exc:
           cloudlog.warning(f"Kia display corner radar DBC unavailable: {exc}")
+    self.nav_lamp = NavLamp()
     self.ev6_cluster_display = not self.CP.passive and getattr(self.CI.CC, 'hda2_cluster_display', False)
     self.sorento_nav = None
     if (not self.CP.passive and self.CP.carFingerprint == HYUNDAI.KIA_SORENTO_2024
@@ -515,7 +516,7 @@ class Car:
       if self.ev6_cluster_display:
         panda_index = self.CI.CC.CAN.offset // 4
         changing, nav_active = executing_indicators(self.sm, CS, CC, now_nanos, panda_index, pcm_cruise=self.CP.pcmCruise)
-        self.CI.CC.ev6_indicator_tick = (now_nanos, changing, nav_active)
+        self.CI.CC.ev6_indicator_tick = (now_nanos, changing, self.nav_lamp.update(self.sm, CC, now_nanos, nav_active))
       if self.sorento_nav is not None and self.CI.CC.frame % 5 == 0:
         self.sorento_nav.update(0)
         self.CI.CS.cluster_road_limit_kph = sorento_road_limit_kph(self.sorento_nav, now_nanos)

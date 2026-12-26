@@ -523,6 +523,7 @@ def main(demo=False):
   egpu_recovery = None
   internal_needs_reset = False
   egpu_reload = None
+  voltage_recovery = None
   if usbgpu_model_loaded and precompiled or egpu_waiting:
     from openpilot.selfdrive.modeld.egpu_power_wait import ParkedReload
     from openpilot.selfdrive.modeld.egpu_recovery import EgpuRecovery, background_capable
@@ -925,6 +926,15 @@ def main(demo=False):
       # The manager starts modeld again, which then loads the powered eGPU as at any ignition.
       params.put_bool("UsbGpuLoading", True)
       return
+    if not internal_primary and _compiled and not model.usbgpu and getattr(model, 'idle', True):
+      if voltage_recovery is None and frame % 100 == 0 and not params.get_bool("UsbGpuActive"):
+        from openpilot.selfdrive.modeld.egpu_voltage_recovery import VoltageRecovery, low_voltage_trip
+        if low_voltage_trip():
+          voltage_recovery = VoltageRecovery()
+      if voltage_recovery is not None and voltage_recovery.tick(sm):
+        params.put_bool("UsbGpuStartupFailed", False)
+        params.put_bool("UsbGpuLoading", True)
+        return
     # An idle Jetlink wrapper still runs the internal model.
     if egpu_recovery is not None and (model is small_model or
                                       getattr(model, 'small', None) is small_model and getattr(model, 'idle', False)):

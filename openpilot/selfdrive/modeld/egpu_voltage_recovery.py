@@ -1,0 +1,149 @@
+"""Use the eGPU again after the vehicle voltage that stopped it has recovered.
+
+The 11.9 V cutoff and its latch are unchanged. Only a low voltage can be cleared here, and only
+when Panda and the bridge both read a charging supply for 30 s, in Park with driving assistance
+off. Every other trip stays until the device restarts. A supply that keeps dropping gets three
+tries per boot, so a weak battery is not loaded again and again.
+
+Panda and USB are read by a background thread, never by modeld's frame loop.
+"""
+import json
+from pathlib import Path
+import threading
+import time
+
+from openpilot.common.egpu_diagnostics import LOW_VOLTAGE, WATCHDOG_TRIP, watchdog_reason
+from openpilot.common.egpu_recovery_status import write_status
+from openpilot.selfdrive.modeld.egpu_events import log_event
+from openpilot.selfdrive.modeld.egpu_power_wait import parked
+
+RECOVERED_MV = 13000  # a resting 12 V battery stays below this, so the car is charging it
+MAX_MV = 15500
+STABLE_SECONDS = 30.
+POLL_SECONDS = 1.
+MAX_GAP = 3.          # longer without a reading starts the 30 s again
+LIMIT = 3
+COUNT = Path('/dev/shm/carrot-egpu-voltage-recoveries.json')
+
+
+def low_voltage_trip():
+  return watchdog_reason() in LOW_VOLTAGE
+
+
+def recoveries(path=COUNT) -> int:
+  try:
+    value = json.loads(path.read_text())['count']
+    return value if type(value) is int and 0 <= value <= LIMIT else LIMIT
+  except FileNotFoundError:
+    return 0
+  except (OSError, ValueError, TypeError, KeyError):
+    return LIMIT  # never reset a damaged count
+
+
+def bridge_voltage():
+  """mV at the eGPU, or None when it is missing, slow, faulty or cannot be read."""
+  from openpilot.common.usbgpu_bus_lock import usbgpu_bus_lock
+  from openpilot.system.hardware.usbgpu import usbgpu_power_snapshot
+  with usbgpu_bus_lock():
+    problem, sample = usbgpu_power_snapshot()
+  return sample.get('voltage_mv') if problem is None else None
+
+
+def panda_reader():
+  from openpilot.cereal import messaging
+  sm = messaging.SubMaster(['peripheralState'])
+
+  def read():
+    sm.update(0)
+    key = 'peripheralState'
+    if not sm.valid[key] or not 0 <= time.monotonic() - sm.recv_time[key] < 2. or str(sm[key].pandaType) == 'unknown':
+      return None
+    return sm[key].voltage
+  return read
+
+
+def charging(mv) -> bool:
+  return mv is not None and RECOVERED_MV <= mv <= MAX_MV
+
+
+class VoltageWatch:
+  def __init__(self, panda=None, bridge=bridge_voltage, clock=time.monotonic, wait=None, start=True):
+    self.panda, self.bridge, self.clock = panda, bridge, clock
+    self.cancel = threading.Event()
+    self.wait = wait or self.cancel.wait
+    self.stable_since = self.last = None
+    self.thread = threading.Thread(target=self._work, name='egpu-voltage', daemon=True)
+    if start:
+      self.thread.start()
+
+  def poll(self):
+    try:
+      # Panda first: while it is low the bridge is left alone.
+      good = charging(self.panda()) and charging(self.bridge())
+    except Exception:
+      good = False
+    now = self.clock()
+    if not good:
+      self.stable_since = None
+    elif self.stable_since is None or now - self.last > MAX_GAP:
+      self.stable_since = now
+    self.last = now
+
+  def _work(self):
+    from openpilot.selfdrive.modeld.egpu_recovery import background_scheduling
+    try:
+      background_scheduling()
+    except OSError:
+      pass
+    if self.panda is None:
+      self.panda = panda_reader()
+    while not self.cancel.is_set():
+      self.poll()
+      self.wait(POLL_SECONDS)
+
+  @property
+  def ready(self):
+    since, last = self.stable_since, self.last
+    return since is not None and self.clock() - last < MAX_GAP and last - since >= STABLE_SECONDS
+
+  @property
+  def finished(self):
+    return not self.thread.is_alive()
+
+
+class VoltageRecovery:
+  def __init__(self, clock=time.monotonic, watch=VoltageWatch, trip=WATCHDOG_TRIP, count_path=COUNT, tripped=low_voltage_trip):
+    self.clock, self.watch_factory, self.trip, self.count_path, self.tripped = clock, watch, trip, count_path, tripped
+    self.watch = None
+    self.exhausted = recoveries(count_path) >= LIMIT
+    if self.exhausted:
+      log_event('voltage_wait_stopped', reason='too many recoveries in this boot', active_model='internal')
+    else:
+      self.watch = watch()
+      log_event('voltage_wait', active_model='internal', requires='13 V for 30s, Park and assistance off')
+
+  def tick(self, sm) -> bool:
+    """True once the latch is gone. The caller then restarts modeld, which loads the eGPU as at any ignition."""
+    if self.watch is None:
+      return False
+    if not self.watch.cancel.is_set():
+      if self.watch.ready and parked(self.clock(), sm):
+        self.watch.cancel.set()  # no USB reader may be left when the model worker starts
+      return False
+    if not self.watch.finished:
+      return False
+    if not self.watch.ready or not parked(self.clock(), sm):
+      self.watch = self.watch_factory()  # the driver left Park meanwhile
+      return False
+    self.watch = None
+    if not self.tripped():
+      return False
+    try:
+      # Counted before the latch is removed, so a crash cannot give extra tries.
+      write_status({'count': recoveries(self.count_path) + 1}, self.count_path)
+      self.trip.unlink()
+    except OSError as exc:
+      log_event('voltage_wait_stopped', reason=type(exc).__name__, active_model='internal')
+      return False
+    log_event('voltage_recovered', result='restarting modeld in Park')
+    return True

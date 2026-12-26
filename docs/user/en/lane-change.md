@@ -220,3 +220,11 @@ Enable **Low-speed signaled turns** in the device toggles, or on the web home un
 ## No lane change towards a road edge
 
 `RoadEdgeLaneChange` is on by default and also only applies to the small model. A lane change does not start while the model sees a road edge clearly, no lane line beyond ours and less than 3.7 m of room on that side for one second, for example a paved shoulder. Steering torque does not override it, and it ends 0.3 seconds after a lane is seen again. A lane change in progress is not interrupted. The model can miss an edge, so check the side yourself. The rule is from sunnypilot. Both settings apply on the next drive.
+
+## Indicator buttons in the web settings
+
+**Settings → Hyundai/Kia** has a left and a right indicator button for CAN-FD cars whose SPAS output is on (**Vehicle & Hardware → CANFD·HDA → Panda/SPAS indicator output**, takes effect at the next start). In D each press gives seven flashes and turns off by itself. When a lane change to that side begins, the lamp stays on until it is done, given up or taken over, at most 30 seconds. Any press while it flashes turns it off. The lever, the hazard lights, leaving D or lost vehicle data end it at once.
+
+The lamp counts like the one of the lever: with lateral control active and the lane change set to start without steering torque, a press can start a lane change. Check the traffic first. In P the same buttons run the confirmed test of seven flashes.
+
+On the EV6 with our speed control the cluster shows the lane change icon grey while we steer and green while a lane change with the indicator is possible. The NAV letters are lit with a route or a known speed limit and green while the route, the map or the limit holds the speed. States, faults and messages of the ADAS ECU have priority.

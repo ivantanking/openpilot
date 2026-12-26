@@ -655,7 +655,7 @@ def _apply_scc_lead(values, radar_state, model_v2=None, hud_lateral=None):
 
 
 def create_acc_control_scc2(packer, CAN, enabled, accel_value_last, accel, stopping, gas_override, set_speed, hud_control, hyundai_jerk, CS,
-                            stop_controller=None, hud_lateral=None, *, ev6_display=False, now_nanos=0):
+                            stop_controller=None, hud_lateral=None, *, ev6_display=False, now_nanos=0, nav_lamp=0):
 
   if stop_controller is not None:
     stop_controller.stop_object_active = False
@@ -735,6 +735,7 @@ def create_acc_control_scc2(packer, CAN, enabled, accel_value_last, accel, stopp
     stock = _fresh_cluster_rx(getattr(CS, "cp_cam", None), "SCC_CONTROL", 0x1A0, now_nanos) if CS.out.canValid else {}
     braking_object = stop_controller is not None and values["ACCMode"] == 1 and values["StopReq"] == 1
     _copy_ev6_scc_display(values, stock, braking_object=braking_object)
+    _show_ev6_nav(values, stock, getattr(CS, "cp_cam", None), now_nanos, nav_lamp)
 
   # OEM SCC_ObjSta=2 denotes an object controllable longitudinally. During a
   # final stop request, also promote a receding real lead from state 1. Keep
@@ -748,7 +749,7 @@ def create_acc_control_scc2(packer, CAN, enabled, accel_value_last, accel, stopp
   return packer.make_can_msg("SCC_CONTROL", CAN.ECAN, values), values["aReqValue"]
 
 def create_acc_control(packer, CAN, enabled, accel_last, accel, stopping, gas_override, set_speed, hud_control, jerk_u, jerk_l, CS,
-                       stop_controller=None, accel_value_last=None, *, ev6_display=False, now_nanos=0, nav_active=False):
+                       stop_controller=None, accel_value_last=None, *, ev6_display=False, now_nanos=0, nav_lamp=0):
 
   interlock_active = longitudinal_interlock_active(CS)
   soft_hold_active = CS.softHoldActive > 0 and CS.out.cruiseState.available
@@ -796,9 +797,8 @@ def create_acc_control(packer, CAN, enabled, accel_last, accel, stopping, gas_ov
     parser = getattr(CS, "cp", None)
     stock = _fresh_cluster_rx(parser, "SCC_CONTROL", 0x1A0, now_nanos) if CS.out.canValid else {}
     _copy_ev6_scc_display(values, stock)
-    if (nav_active and not stock and values["ACCMode"] == 1 and not values["StopReq"] and CS.out.canValid
-        and _ev6_indicator_fallback_allowed(parser, "SCC_CONTROL", now_nanos)):
-      values.update(NSCCOper=2, NSCCOnOff=2)
+    if CS.out.canValid and not stock and not values["StopReq"]:  # here the ECU still owns the lamp while it reports
+      _show_ev6_nav(values, stock, parser, now_nanos, nav_lamp)
   return packer.make_can_msg("SCC_CONTROL", CAN.ECAN, values), values["aReqValue"]
 
 
@@ -886,6 +886,12 @@ def _fresh_cluster_rx(parser, name, address, now_nanos=None):
   return {}
 
 
+def _show_ev6_nav(values, stock, parser, now, lamp):
+  """Only fills the dark NAV lamp of the ADAS ECU. Its own ready, active and error states stay."""
+  if lamp and values["ACCMode"] in (1, 2) and not values["NSCCOper"] and (stock or _ev6_indicator_fallback_allowed(parser, "SCC_CONTROL", now)):
+    values.update(NSCCOper=lamp, NSCCOnOff=2)
+
+
 def _copy_ev6_scc_display(values, stock, *, braking_object=False):
   values["NSCCOper"] = stock.get("NSCCOper", 0)
   values["NSCCOnOff"] = stock.get("NSCCOnOff", 0)
@@ -946,8 +952,37 @@ def _fill_cluster_scene(values, stock, slots, *, ccnc, other_stock=None, generat
     values.update({detect: _CCNC_SCENE_TYPES[kind] if ccnc else 1, d_key: distance, y_key: lateral})
 
 
+class LaneChangeLamp:
+  """HDA_MODE2, the lane change icon between the steering wheel and the lane icon: 0 dark, 1 grey while we steer,
+  2 green while a lane change with the blinker is possible."""
+  MIN_SPEED = 30 * CV.KPH_TO_MS   # as LANE_CHANGE_SPEED_MIN of the driving software
+  ON, OFF = 500_000_000, 1_500_000_000  # ns a state has to last
+
+  def __init__(self):
+    self.green, self.since = False, None
+
+  def update(self, CS, CC, now):
+    out, model = CS.out, getattr(CS, "modelV2", None)
+    if not _centering_display_active(out, CC.latActive):
+      self.green, self.since = False, None
+      return 0
+    ready = False
+    if model is not None and model.timestampEof and 0 <= now - model.timestampEof <= 250_000_000:
+      meta = model.meta
+      changing = meta.laneChangeState in (LaneChangeState.laneChangeStarting, LaneChangeState.laneChangeFinishing)
+      ready = changing or (out.vEgo >= self.MIN_SPEED and not getattr(CS, "trailer_connected", False)
+                           and (meta.laneChangeAvailableLeft or meta.laneChangeAvailableRight))
+    if ready == self.green:
+      self.since = None
+    elif self.since is None:
+      self.since = now
+    elif now - self.since >= (self.ON if ready else self.OFF):
+      self.green, self.since = ready, None
+    return 2 if self.green else 1
+
+
 def _ev6_three_lane_message(packer, bus, parser, now, corners, *, hold=None, camera=False, changing=0, show_check=False, lane_curve=None,
-                            scene_slots=None, lane_camera=None):
+                            scene_slots=None, lane_camera=None, assist=0):
   name = "ADRV_0x1ea"
   stock = _fresh_cluster_rx(parser, name, 0x1EA, now)
   if camera and not stock:
@@ -975,8 +1010,13 @@ def _ev6_three_lane_message(packer, bus, parser, now, corners, *, hold=None, cam
           edits.update(positions)
       if lane_curve:
         edits.update(lane_curve)
+    if assist and _ev6_indicator_fallback_allowed(parser, name, now):
+      edits["HDA_MODE2"] = assist
     return [packer.make_can_msg(name, bus, {"SET_ME_FF": 0xff, **edits})]
 
+  # The ADAS ECU leaves this lamp dark while we steer. Its own states, faults and messages stay.
+  if assist and stock["HDA_MODE2"] == 0 and not stock["AUTOLANECHANGE_MSG"]:
+    edits["HDA_MODE2"] = assist
   if camera and stock["LANE_CHANGING"] == 0 and stock["HDA_MODE2"] in (0, 1, 2) and not stock["AUTOLANECHANGE_MSG"]:
     if changing in (3, 4) or (show_check and changing in (1, 2)):
       edits["LANE_CHANGING"] = changing
@@ -1098,7 +1138,7 @@ def _adrv_neighbors(slots):
 
 
 def create_adrv_messages(CP, packer, CAN, frame, corner_parser=None, *, now_nanos=0, corners=None, changing=0, centering_state=None, scene_slots=None,
-                         lane_camera=None):
+                         lane_camera=None, assist=0):
   # messages needed to car happy after disabling
   # the ADAS Driving ECU to do longitudinal control
 
@@ -1125,7 +1165,7 @@ def create_adrv_messages(CP, packer, CAN, frame, corner_parser=None, *, now_nano
         curve = (_cluster_curve_fields(centering_state.steeringAngleDeg)
                  if centering_state is not None and _centering_display_active(centering_state, True) else None)
         ret.extend(_ev6_three_lane_message(packer, CAN.ECAN, corner_parser, now_nanos, corners, changing=changing, lane_curve=curve,
-                                           scene_slots=scene_slots, lane_camera=lane_camera))
+                                           scene_slots=scene_slots, lane_camera=lane_camera, assist=assist))
       else:
         if scene_slots and kia_hda2(CP):
           stock = _fresh_cluster_rx(corner_parser, "ADRV_0x1ea", 0x1ea, now_nanos)
@@ -1647,7 +1687,7 @@ HDA_INFO_FREEWAY = {"LinkClass": 1, "Frwinfo": 0, "SpeedUnit": 1, "SPEED_LIMIT":
 def create_ccnc_messages(CP, packer, CAN, frame, CC, CS, hud_control,
                          disp_angle, left_lane_warning, right_lane_warning,
                          enable_corner_radar, stopping, canfd_debug, paddle_mode, hud_lateral=None, now_nanos=0, show_stock_signs=True,
-                         corners=None, changing=0, sorento_hud_three_lane=False, hda_freeway=False):
+                         corners=None, changing=0, sorento_hud_three_lane=False, hda_freeway=False, assist=0):
   ret = []
   interlock_active = longitudinal_interlock_active(CS)
 
@@ -1866,7 +1906,7 @@ def create_ccnc_messages(CP, packer, CAN, frame, CC, CS, hud_control,
         elif cluster_display:
           ret.extend(_ev6_three_lane_message(packer, CAN.ECAN, cluster_camera, now_nanos,
                                              corners if enable_corner_radar > 0 else None, hold=hold, camera=True, changing=changing,
-                                             lane_curve=lane_curve, scene_slots=scene_slots, lane_camera=ev6_lane_camera(CS, CC, changing, now_nanos)))
+                                             lane_curve=lane_curve, scene_slots=scene_slots, lane_camera=ev6_lane_camera(CS, CC, changing, now_nanos), assist=assist))
         else:
           values = copy.copy(CS.adrv_0x1ea)
           rx_counter = values.pop("COUNTER", None)

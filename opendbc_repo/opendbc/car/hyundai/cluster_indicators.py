@@ -71,3 +71,23 @@ def executing_indicators(sm, cs, cc, now, panda_index=0, *, pcm_cruise=True):
                 and str(plan.longitudinalPlanSource) == "cruise" and not (plan.fcw or plan.shouldStop)
                 and plan.speedConstraint in ("mapCurve", "speedLimit", "carrot/route"))
   return direction, nav_active
+
+
+class NavLamp:
+  """NSCCOper, the NAV letters beside the set speed: 0 dark, 1 ready, 2 the route, the map or the road's limit holds the speed."""
+  HOLD = 1_500_000_000  # ns green stays, the plan may change its reason for a moment
+
+  def __init__(self):
+    self.green_until = 0
+
+  def update(self, sm, cc, now, nav_active):
+    if not cc.enabled or not cc.longActive:
+      self.green_until = 0
+      return 0
+    if nav_active:
+      self.green_until = now + self.HOLD
+    stamp = sm.logMonoTime["carrotMan"]
+    fresh = sm.valid["carrotMan"] and sm.alive["carrotMan"] and stamp > 0 and 0 <= now - stamp <= 2_000_000_000
+    nav = sm["carrotMan"]
+    ready = fresh and (nav.activeCarrot > 1 or nav.nRoadLimitSpeed > 0)
+    return 2 if now < self.green_until else int(ready)

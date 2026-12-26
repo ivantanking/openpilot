@@ -260,7 +260,8 @@ static const char *poll_bridge(int64_t *elapsed) {
   int mv = data[0] | (data[1] << 8);
   int ma = (int16_t)(data[2] | (data[3] << 8));
   if (data[4]) return "supply fault";
-  if (mv < min_mv || mv > 16000) return "bridge voltage";
+  if (mv > 16000) return "high voltage";  // never cleared like a low one
+  if (mv < min_mv) return "bridge voltage";
   if (ma <= 0) return "bridge current";
   if ((mv < 12000 ? 12000 : mv) * ma >= cutoff_uw) return "input reserve";
   pthread_mutex_lock(&mutex);

@@ -108,7 +108,7 @@ def test_packed_fallback_only_after_loss(state, age, blocked):
     packer = CANPacker(dbc)
     lane, = fd._ev6_three_lane_message(packer, 1, parser, STAMP+age, None, changing=3 if active else 0)
     scc, _ = fd.create_acc_control(packer, NS(ECAN=1), True, 0., .1, False, False, 72., cc.hudControl,
-                                   1., 1., car, ev6_display=True, now_nanos=STAMP+age, nav_active=active)
+                                   1., 1., car, ev6_display=True, now_nanos=STAMP+age, nav_lamp=2 if active else 0)
     decoder = CANParser(dbc, [("ADRV_0x1ea", 20), ("SCC_CONTROL", 50)], 1)
     assert decoder.update([STAMP+age, [lane, scc]]) == {0x1ea, 0x1a0}
     return [dict(decoder.vl[name]) for name in ("ADRV_0x1ea", "SCC_CONTROL")]
@@ -134,7 +134,7 @@ def test_nav_after_loss_and_immediate_stock_recovery(setting, expected):
 
   def status(stopping=False):
     packet, _ = fd.create_acc_control(tx, NS(ECAN=1), True, 0., .1, stopping, False, 72., cc.hudControl, 1., 1.,
-                                      car, ev6_display=True, now_nanos=now, nav_active=True)
+                                      car, ev6_display=True, now_nanos=now, nav_lamp=2)
     decoder = CANParser(dbc, [("SCC_CONTROL", 50)], 1)
     assert decoder.update([now, [packet]]) == {0x1a0}
     return decoder.vl["SCC_CONTROL"]["NSCCOper"]

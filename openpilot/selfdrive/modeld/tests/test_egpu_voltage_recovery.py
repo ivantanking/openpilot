@@ -1,0 +1,147 @@
+import pytest
+
+from openpilot.common import egpu_diagnostics as diag
+from openpilot.selfdrive.modeld import egpu_power_guard as guard, egpu_voltage_recovery as recovery
+from openpilot.selfdrive.modeld.tests.test_egpu_power_wait import messages
+from openpilot.selfdrive.modeld.tests.test_egpu_recovery import Clock
+
+
+class Car:
+  """Supply readings and Park, with a watch that is polled once a second instead of by its thread."""
+  def __init__(self, tmp_path, reason='Panda voltage'):
+    self.clock, self.panda, self.bridge, self.state = Clock(), 14300, 14100, {}
+    self.trip, self.count, self.reason = tmp_path / 'trip', tmp_path / 'count.json', reason
+    self.running, self.watches = True, 0
+    self.trip.write_text(f'1234:{reason}')
+    self.recovery = self.arm()
+
+  def arm(self):
+    return recovery.VoltageRecovery(self.clock, self.watch, self.trip, self.count, lambda: self.reason in diag.LOW_VOLTAGE)
+
+  def watch(self):
+    car = self
+
+    class Watch(recovery.VoltageWatch):
+      finished = property(lambda _: not car.running)
+
+    self.watches += 1
+    self.current = Watch(lambda: self.read('panda'), lambda: self.read('bridge'), self.clock, start=False)
+    return self.current
+
+  def read(self, name):
+    value = getattr(self, name)
+    if isinstance(value, Exception):
+      raise value
+    return value
+
+  def drive(self, seconds, poll=True, **state):
+    for _ in range(seconds):
+      self.clock.now += 1
+      if poll and not self.current.cancel.is_set():
+        self.current.poll()
+      if self.recovery.tick(messages(self.clock.now, **state)):
+        return True
+    return False
+
+
+@pytest.fixture
+def car(tmp_path):
+  return Car(tmp_path)
+
+
+def test_recovers_in_park_after_thirty_seconds(car):
+  assert not car.drive(30) and not car.current.cancel.is_set()
+  assert not car.drive(2) and car.current.cancel.is_set() and car.trip.exists()
+  car.running = False  # the USB reader has ended
+  assert car.drive(1) and not car.trip.exists() and recovery.recoveries(car.count) == 1
+
+
+@pytest.mark.parametrize('name,value', [('panda', 12999), ('bridge', 12999), ('panda', 15501), ('bridge', None), ('panda', None),
+                                        ('bridge', OSError('bus reset'))])
+def test_one_bad_reading_starts_the_wait_again(car, name, value):
+  car.running = False
+  car.drive(25)
+  good = getattr(car, name)
+  setattr(car, name, value)
+  car.drive(1)
+  setattr(car, name, good)
+  assert not car.drive(30) and car.drive(5)
+
+
+def test_missing_readings_start_the_wait_again(car):
+  car.running = False
+  car.drive(25)
+  car.drive(4, poll=False)
+  assert not car.drive(30) and car.drive(5)
+
+
+@pytest.mark.parametrize('state', [{'gear': 'drive'}, {'standstill': False}, {'enabled': True}, {'lat': True}])
+def test_never_outside_park_or_with_assistance(car, state):
+  car.running = False
+  assert not car.drive(200, **state) and car.trip.exists()
+  assert car.drive(3)
+
+
+def test_leaving_park_while_the_reader_ends_waits_again(car):
+  car.drive(32)
+  assert car.current.cancel.is_set()
+  car.running = False
+  assert not car.drive(1, gear='drive') and car.trip.exists() and car.watches == 2
+  assert not car.drive(30) and car.drive(5)
+
+
+def test_another_trip_meanwhile_is_kept(car):
+  car.running = False
+  car.reason = 'SMU limit'
+  assert not car.drive(100) and car.trip.exists()
+
+
+def test_three_recoveries_per_boot(car):
+  car.running = False
+  for count in (1, 2, 3):
+    car.trip.write_text('1234:Panda voltage')
+    car.recovery = car.arm()
+    assert car.drive(40) and recovery.recoveries(car.count) == count
+  car.trip.write_text('1234:Panda voltage')
+  car.recovery = car.arm()
+  assert car.recovery.exhausted and not car.drive(100) and car.trip.exists()
+
+
+@pytest.mark.parametrize('text', ['', '{}', '{"count": -1}', '{"count": true}', '[1]'])
+def test_damaged_count_allows_no_more(tmp_path, text):
+  path = tmp_path / 'count.json'
+  assert recovery.recoveries(path) == 0
+  path.write_text(text)
+  assert recovery.recoveries(path) == recovery.LIMIT
+
+
+def test_latch_stays_when_the_count_cannot_be_saved(car, monkeypatch):
+  def full(*_):
+    raise OSError('no space')
+  monkeypatch.setattr(recovery, 'write_status', full)
+  car.running = False
+  assert not car.drive(100) and car.trip.exists()
+
+
+@pytest.mark.parametrize('reason', diag.WATCHDOG_REASONS)
+def test_only_low_voltage_can_recover(tmp_path, monkeypatch, reason):
+  path = tmp_path / 'trip'
+  path.write_text(f'1234:{reason}')
+  monkeypatch.setattr(diag, 'WATCHDOG_TRIP', path)
+  assert recovery.low_voltage_trip() == (reason in ('Panda voltage', 'bridge voltage'))
+
+
+def test_high_voltage_is_told_apart_and_the_cutoff_is_unchanged():
+  assert guard.MIN_MV == 11900
+  for mv, tag in ((11899, 'bridge voltage'), (16001, 'high voltage')):
+    with pytest.raises(guard.PowerFault) as fault:
+      guard.bridge_power_uw(mv, 1000, False)
+    assert guard._FAULT_TAGS[fault.value.reason] == tag
+  assert guard.bridge_power_uw(11900, 1000, False)
+
+
+def test_real_reader_thread_ends():
+  watch = recovery.VoltageWatch(lambda: 14300, lambda: 14100)
+  watch.cancel.set()
+  watch.thread.join(5)
+  assert watch.finished

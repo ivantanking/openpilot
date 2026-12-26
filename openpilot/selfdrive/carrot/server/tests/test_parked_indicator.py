@@ -86,3 +86,34 @@ def test_acknowledged_spas_web_mode(enabled, mode, reason):
   data = car.CarParams.new_message(brand="hyundai", flags=int(flags)).to_bytes()
   params = SimpleNamespace(get_bool=lambda key: key == "CanfdBlinkerKick" and enabled, get_int=lambda _: mode, get=lambda _: data)
   assert api.unavailable_reason(params) == reason
+
+
+@pytest.mark.parametrize("mode", ["drive", "off"])
+def test_a_press_while_driving_answers_at_once_and_can_be_followed(tmp_path, monkeypatch, mode):
+  monkeypatch.setattr(api, "ROOT", tmp_path)
+  monkeypatch.setattr(api, "unavailable_reason", lambda _: None)
+  reader = ParkedIndicator(tmp_path)
+  request = SimpleNamespace(host="car:7000", scheme="http", headers={"Origin": "http://car:7000"},
+                            content_type="application/json", match_info={"side": "left"}, app={})
+
+  async def state():
+    return json.loads((await api.indicator_state(None)).text)
+
+  async def exchange():
+    assert await state() == {"ok": True, "active": False}
+    task = asyncio.create_task(api.parked_indicator(request))
+    await asyncio.sleep(0)
+    stamp, side = reader.take(api.time.monotonic())
+    reader.reply(stamp, True, gear="drive", mode=mode)
+    assert json.loads((await task).text) == {"ok": True, "mode": mode}
+    report = {"stamp": stamp, "side": side, "flashes": 3, "changing": False}
+    reader.progress(report)
+    assert (await state())["active"] and (await state())["flashes"] == 3
+    # Turning it off is possible sooner than the next test
+    monkeypatch.setattr(api, "ACCEPT_WINDOW", 0.)
+    await asyncio.sleep(.45)
+    assert json.loads((await api.parked_indicator(request)).text)["reason"] == "unconfirmed"
+    reader.progress(report, "flashes_done")
+    assert await state() == {"ok": True, "active": False, "side": "left", "flashes": 3, "changing": False, "reason": "flashes_done"}
+
+  asyncio.run(exchange())

@@ -2567,17 +2567,33 @@ function parkedIndicatorButtons() {
     ko: ["오류 기록", "기록 복사", "복사됨", "기록을 길게 눌러 복사하세요", "오류 기록 없음"],
   })[LANG] || ["Error history", "Copy log", "Copied", "Select the log and copy it", "No errors recorded"];
   const labels = ({
-    "zh-tw": ["手動方向燈（P 檔靜止、駕駛輔助已解除）", "左燈閃 7 次", "右燈閃 7 次", "車輛已回報七次亮滅，測試結束。", "未能確認。需要相容 SPAS、P 檔靜止且輔助已解除。"],
-    zh: ["驻车转向灯测试", "左灯闪 7 次", "右灯闪 7 次", "车辆已确认七次闪烁，测试结束。", "未能确认。需要兼容 SPAS、P 挡静止且辅助已解除。"],
-    ko: ["주차 중 방향지시등 테스트", "왼쪽 7회", "오른쪽 7회", "차량에서 7회 점멸을 확인했습니다.", "요청을 확인할 수 없습니다. 호환 SPAS, P단 정차 및 보조 해제가 필요합니다."],
-  })[LANG] || ["Parked indicator test", "Left · 7 flashes", "Right · 7 flashes", "Vehicle confirmed seven complete flashes.", "Unconfirmed. Requires compatible SPAS, Park, standstill and disengaged assistance."];
+    "zh-tw": ["方向燈按鈕", "◀ 左轉燈", "右轉燈 ▶", "已閃 7 次，自動關閉。", "未能開啟。需要相容 SPAS，並排在 D 檔或 P 檔。"],
+    zh: ["转向灯按钮", "◀ 左转灯", "右转灯 ▶", "已闪 7 次，自动关闭。", "未能开启。需要兼容 SPAS，并挂在 D 挡或 P 挡。"],
+    ko: ["방향지시등 버튼", "◀ 왼쪽", "오른쪽 ▶", "7회 점멸 후 자동으로 껐습니다.", "켤 수 없습니다. 호환 SPAS와 D 또는 P단이 필요합니다."],
+  })[LANG] || ["Indicator buttons", "◀ Left", "Right ▶", "Seven flashes, turned off.", "Not turned on. Requires compatible SPAS and gear D or P."];
+  const drive = ({
+    "zh-tw": ["每按一次閃 7 下後自動關閉。變道進行中會亮到變道完成才關閉。閃爍中再按一次立即關閉。方向燈撥桿優先。", "閃爍中", "變道中，完成後自動關閉", "變道完成，已自動關閉。", "已關閉。", "偵測到駕駛操作，已交還給撥桿。"],
+    zh: ["每按一次闪 7 下后自动关闭。变道进行中会亮到变道完成才关闭。闪烁中再按一次立即关闭。转向灯拨杆优先。", "闪烁中", "变道中，完成后自动关闭", "变道完成，已自动关闭。", "已关闭。", "检测到驾驶员操作，已交还给拨杆。"],
+    ko: ["누를 때마다 7회 점멸 후 꺼집니다. 차로 변경 중에는 완료될 때까지 켜져 있습니다. 점멸 중 다시 누르면 바로 꺼집니다. 레버가 우선합니다.", "점멸 중", "차로 변경 중, 완료 후 자동으로 꺼짐", "차로 변경이 끝나 자동으로 껐습니다.", "껐습니다.", "운전자 조작을 감지해 레버에 맡겼습니다."],
+  })[LANG] || ["Each press gives seven flashes, then it turns off. During a lane change it stays on until the change is done. Press again while it flashes to turn it off. The lever has priority.", "Flashing", "Changing lanes, turns off afterwards", "Lane change done, turned off.", "Turned off.", "The driver took over, the lever is in charge."];
   const card = document.createElement("section");
   card.className = "setting";
+  card.id = "indicatorButtons";
   const title = document.createElement("strong");
   title.textContent = labels[0];
+  const help = document.createElement("p");
+  help.className = "muted";
+  help.textContent = drive[0];
   const actions = document.createElement("div");
   actions.className = "setting-actions";
+  actions.style.cssText = "display:grid;grid-template-columns:1fr 1fr;gap:12px;margin:12px 0";
+  // Large enough for a glance while driving
+  const light = (button, on) => {
+    button.setAttribute("aria-pressed", String(on));
+    button.style.cssText = `min-height:76px;border:0;border-radius:18px;font-size:22px;font-weight:700;cursor:pointer;color:#fff;background:${on ? "#17a673" : "#2b3a48"}`;
+  };
   const feedback = document.createElement("output");
+  feedback.style.cssText = "display:block;min-height:1.6em;font-size:16px";
   feedback.setAttribute("aria-live", "polite");
   const details = document.createElement("details");
   const summary = document.createElement("summary");
@@ -2630,6 +2646,8 @@ function parkedIndicatorButtons() {
       parked_test_in_progress: "上一個方向燈測試尚未結束，請稍候。",
       test_selection_reset: "控制器剛收到取消設定，請稍候再按。",
       not_in_park: "車機讀到的檔位不是 P 檔。",
+      not_in_drive: "行車中只能在 D 檔使用。",
+      time_over: "已達 30 秒上限，自動關閉。",
       standstill_unconfirmed: "尚未確認車輛已完全靜止。",
       assistance_active: "駕駛輔助仍啟用中。",
       controller_or_can_not_ready: "控制器初始化或 CAN 狀態尚未就緒。",
@@ -2646,7 +2664,7 @@ function parkedIndicatorButtons() {
       passive: "車機目前僅記錄，控制器未啟用。",
       spas_test_unavailable: "目前車型配置未使用這個 SPAS 測試通道。",
       controller_state_unavailable: "尚未取得本次啟動的車型設定。",
-      spas_setting_off: "請先確認車輛支援 SPAS 並啟用相容的方向燈輸出。",
+      spas_setting_off: "請先到「車輛與硬體 → CANFD·HDA」打開「Panda/SPAS 方向燈輸出」，停車後重新啟動車機。",
       kick_disabled: "方向燈輸出已停用，請確認設定後重新啟動車機。",
       spas_not_active: "設定已開啟，本次啟動尚未辨識到可測試的 SPAS 通道。",
       unconfirmed: "車機未在期限內回覆，方向燈狀態未知。",
@@ -2664,10 +2682,32 @@ function parkedIndicatorButtons() {
       try { if (document.execCommand("copy")) copyStatus.textContent = copied; } catch { /* Keep selection for manual copy. */ }
     }
   };
+  // Follows a press while driving until the lamp is off again
+  async function follow(side) {
+    const button = actions.children[side === "left" ? 0 : 1];
+    light(button, true);
+    try { await watch(side); } finally { light(button, false); }
+  }
+  async function watch(side) {
+    const deadline = performance.now() + 36000;
+    while (performance.now() < deadline && card.isConnected) {
+      let state = null;
+      try { state = await (await fetch("/api/hyundai/indicator", {cache: "no-store"})).json(); } catch { /* The next look may work. */ }
+      if (state?.active) feedback.textContent = state.changing ? drive[2] : `${drive[1]} ${Math.min(state.flashes || 0, 7)}/7`;
+      else if (state) {
+        const texts = {flashes_done: labels[3], lane_change_done: drive[3], pressed_again: drive[4], driver_override: drive[5]};
+        if (texts[state.reason]) feedback.textContent = texts[state.reason];
+        else recordError(labels[side === "left" ? 1 : 2], `drive | ${state.reason || "unconfirmed"} | flashes=${state.flashes || 0}`);
+        return;
+      }
+      await new Promise(resolve => setTimeout(resolve, 300));
+    }
+  }
   for (const [index, side] of ["left", "right"].entries()) {
     const button = document.createElement("button");
     button.type = "button";
     button.textContent = labels[index + 1];
+    light(button, false);
     button.onclick = async () => {
       for (const action of actions.children) action.disabled = true;
       feedback.textContent = ({"zh-tw": "等待車輛回報方向燈狀態…", zh: "等待车辆回报转向灯状态…",
@@ -2680,7 +2720,9 @@ function parkedIndicatorButtons() {
           method: "POST", headers: {"Content-Type": "application/json"}, body: "{}", signal: controller.signal,
         });
         const result = await response.json().catch(() => null);
-        if (response.ok && result?.ok === true) {
+        if (response.ok && result?.ok === true && ["drive", "off"].includes(result.mode)) {
+          if (result.mode === "drive") void follow(side);
+        } else if (response.ok && result?.ok === true) {
           if (result.lampObserved !== true || result.flashes !== 7) recordError(labels[index + 1], "HTTP 200 | lamp_feedback_missing");
           else if (result.stockRestored !== true) recordError(labels[index + 1], "HTTP 200 | restore_unconfirmed");
           else feedback.textContent = labels[3];
@@ -2697,14 +2739,14 @@ function parkedIndicatorButtons() {
       } finally {
         clearTimeout(timeout);
         // Both sides share the server's one-second request interval.
-        const remaining = 1100 - (performance.now() - started);
+        const remaining = 450 - (performance.now() - started);
         if (remaining > 0) await new Promise(resolve => setTimeout(resolve, remaining));
         for (const action of actions.children) action.disabled = false;
       }
     };
     actions.append(button);
   }
-  card.append(title, actions, feedback, details);
+  card.append(title, help, actions, feedback, details);
   return card;
 }
 

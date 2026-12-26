@@ -490,7 +490,7 @@ def test_stalk_trial_isolated_and_revoked(monkeypatch, fault):
 
 
 @pytest.mark.parametrize('side', ['left', 'right'])
-@pytest.mark.parametrize('gear', ['park', 'drive'])
+@pytest.mark.parametrize('gear', ['park', 'reverse'])
 @pytest.mark.parametrize('platform', ['KIA_EV6', 'HYUNDAI_IONIQ_5_PE'])
 def test_web_lamp_tap_deadline_and_driver_override(monkeypatch, tmp_path, side, gear, platform):
   from openpilot.selfdrive.carrot.bluetooth.model import atomic_json, read_json
@@ -504,7 +504,7 @@ def test_web_lamp_tap_deadline_and_driver_override(monkeypatch, tmp_path, side, 
   s.settings_at = 0
   sent = s.update(cs, sm, 10.01, True)
   assert read_json(tmp_path / 'reply.json')['accepted'] is (gear == 'park')
-  assert read_json(tmp_path / 'reply.json')['reason'] == (None if gear == 'park' else 'not_in_park')
+  assert read_json(tmp_path / 'reply.json')['reason'] == (None if gear == 'park' else 'not_in_drive')
   assert s.web_indicator.take(10.02) is None
   if gear == 'park':
     assert sent and s.test_direction == side
@@ -652,3 +652,138 @@ def test_kick_respects_original_lamps_and_latches_off(monkeypatch, stock):
   p.get_bool = lambda key: True
   s.update(cs, sm, 10.22, True)
   assert s.worker is None and s.status == 'kick_disabled'
+
+
+class Drive:
+  """A car on the road whose lamp follows the indicator session, one step per control cycle."""
+  def __init__(self, monkeypatch, tmp_path, kick=True):
+    self.sig, self.params, self.cs, self.sm = setup(monkeypatch, 'KIA_EV6')
+    self.sig.kick = kick
+    self.params.get_bool = lambda key: kick
+    self.sig.web_indicator.root, self.sig.web_indicator.started, self.root = tmp_path, 9., tmp_path
+    self.cs.gearShifter, self.cs.vEgo, self.cs.standstill = 'drive', 20., False
+    self.sm['carControl'].latActive = self.sm['selfdriveState'].active = self.sm['pandaStates'][0].controlsAllowed = True
+    self.sm['modelV2'] = NS(meta=NS(laneChangeState='off', laneChangeDirection='none'))
+    self.sm.valid = dict.fromkeys(self.sm, True)
+    self.sm.alive = dict(self.sm.valid)
+    self.now, self.lamp, self.sent = 10., True, []
+    self.tick()
+
+  def tick(self, count=1):
+    for _ in range(count):
+      self.now = round(self.now + .05, 3)
+      s, state = self.sig, self.sig.session.state
+      s.driver_at = self.now
+      self.sm.recv_time = dict.fromkeys(self.sm, self.now)
+      if state in ('idle', 'extended', 'restore_stock'):
+        warm(s, self.now)
+      reply = {'extended': b'\x02\x50\x03', 'disable': b'\x02\x68\x03', 'restore_enable': b'\x02\x68\x00', 'restore_default': b'\x02\x50\x01'}.get(state)
+      if reply:
+        s.session.observe(0x7B9, 0, reply + bytes(8 - len(reply)), self.now)
+      lit = state == 'active' and self.lamp and int((self.now - s.session.changed) / .35) % 2 == 0
+      self.cs.turnLampState = s.session.direction if lit else 'dark'
+      self.sent = s.update(self.cs, self.sm, self.now, True)
+
+  def press(self, side='left'):
+    from openpilot.selfdrive.carrot.bluetooth.model import atomic_json, read_json
+    atomic_json(self.root / 'request.json', {'stamp': self.now + .01, 'side': side})
+    self.sig.settings_at = 0
+    self.tick()
+    return read_json(self.root / 'reply.json')
+
+  def report(self):
+    from openpilot.selfdrive.carrot.bluetooth.model import read_json
+    return read_json(self.root / 'drive.json', {})
+
+  def until_done(self, limit=800):
+    for _ in range(limit):
+      if self.report().get('done'):
+        return self.report()
+      self.tick()
+    raise AssertionError('still on')
+
+
+@pytest.mark.parametrize('side', ['left', 'right'])
+@pytest.mark.parametrize('kick', [True, False])
+def test_a_press_while_driving_gives_seven_flashes(monkeypatch, tmp_path, side, kick):
+  car = Drive(monkeypatch, tmp_path, kick)
+  assert car.press(side) | {'stamp': 0} == {'stamp': 0, 'accepted': True, 'reason': None, 'mode': 'drive'}
+  report = car.until_done()
+  assert (report['side'], report['flashes'], report['reason']) == (side, 7, 'flashes_done')
+  car.tick(60)
+  assert car.sig.session.state == 'idle' and car.sig.session.stock_resumed and car.cs.turnLampState == 'dark'
+  assert car.press(side)['accepted']  # and again
+
+
+def test_a_lane_change_keeps_it_on_and_its_end_turns_it_off(monkeypatch, tmp_path):
+  car = Drive(monkeypatch, tmp_path)
+  meta = car.sm['modelV2'].meta
+  car.press('left')
+  meta.laneChangeState, meta.laneChangeDirection = 'preLaneChange', 'left'
+  car.tick(20)
+  meta.laneChangeState = 'laneChangeStarting'
+  car.tick(200)
+  assert car.report()['flashes'] > 7 and car.report()['changing'] and not car.report()['done']
+  meta.laneChangeState = 'laneChangeFinishing'
+  car.tick()
+  assert car.report()['reason'] == 'lane_change_done' and car.sig.session.state.startswith('restore')
+
+
+@pytest.mark.parametrize('after', ['laneChangeFinishing', 'preLaneChange', 'off'])
+def test_a_short_lane_change_ends_it_before_seven_flashes(monkeypatch, tmp_path, after):
+  car = Drive(monkeypatch, tmp_path)
+  meta = car.sm['modelV2'].meta
+  car.press('right')
+  meta.laneChangeState, meta.laneChangeDirection = 'laneChangeStarting', 'right'
+  car.tick(40)
+  meta.laneChangeState = after
+  car.tick()
+  assert car.report()['reason'] == 'lane_change_done' and car.report()['flashes'] < 7
+
+
+def test_waiting_for_a_lane_change_does_not_keep_it_on(monkeypatch, tmp_path):
+  car = Drive(monkeypatch, tmp_path)
+  car.sm['modelV2'].meta.laneChangeState, car.sm['modelV2'].meta.laneChangeDirection = 'preLaneChange', 'left'
+  car.press('left')
+  assert car.until_done()['reason'] == 'flashes_done'
+
+
+@pytest.mark.parametrize('cause,reason', [('press', 'pressed_again'), ('lever', 'driver_override'), ('hazard', 'driver_override'), ('gear', 'control_state_not_ready'),
+                                          ('can', 'control_state_not_ready'), ('dark', 'lamp_feedback_missing'), ('endless', 'time_over')])
+def test_what_turns_it_off_at_once(monkeypatch, tmp_path, cause, reason):
+  car = Drive(monkeypatch, tmp_path)
+  car.lamp = cause != 'dark'
+  car.press('left')
+  car.tick(30)
+  if cause == 'press':
+    assert car.press('right')['mode'] == 'off'
+  elif cause == 'lever':
+    car.cs.blinkerLever = 1
+  elif cause == 'hazard':
+    car.cs.leftBlinker = car.cs.rightBlinker = True
+  elif cause == 'gear':
+    car.cs.gearShifter = 'reverse'
+  elif cause == 'can':
+    car.cs.canValid = False
+  elif cause == 'endless':
+    car.sm['modelV2'].meta.laneChangeState, car.sm['modelV2'].meta.laneChangeDirection = 'laneChangeStarting', 'left'
+  start = car.now
+  assert car.until_done()['reason'] == reason
+  assert car.now - start < {'dark': 3., 'endless': 31.}.get(cause, .11)
+  assert car.sig.drive is None and not any(m.address == 0x16A and m.dat[16] for m in car.sent)
+
+
+@pytest.mark.parametrize('cause,reason', [('blinker', 'indicator_active'), ('stock', 'indicator_active'), ('lever', 'driver_override'), ('phase', 'lamp_feedback_missing')])
+def test_a_press_is_refused_when_the_lamp_is_not_free(monkeypatch, tmp_path, cause, reason):
+  car = Drive(monkeypatch, tmp_path)
+  if cause == 'blinker':
+    car.cs.rightBlinker = True
+  elif cause == 'stock':
+    original = car.sig.session.observe
+    monkeypatch.setattr(car.sig.session, 'observe', lambda *a: (original(*a), setattr(car.sig.session, 'stock_direction', 3)))
+  elif cause == 'lever':
+    car.cs.blinkerLever = 1
+  else:
+    car.cs.turnLampPhaseValid = False
+  reply = car.press('left')
+  assert not reply['accepted'] and reply['reason'] == reason and car.sig.drive is None and not car.sent

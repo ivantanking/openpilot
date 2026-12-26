@@ -469,7 +469,7 @@ os._exit(0)
       assert int(pid) > 0 and reason in WATCHDOG_REASONS
       expected = {'transient': 'latched', 'reader_transient': 'latched', 'reader_error': 'latch watch',
                   'reader_overflow': 'latch watch', 'overflow': 'latch watch', 'held': 'bus busy', 'badfd': 'bus lock', 'fault': 'supply fault',
-                  'volt': 'bridge voltage', 'high': 'bridge voltage', 'current': 'bridge current',
+                  'volt': 'bridge voltage', 'high': 'high voltage', 'current': 'bridge current',
                   'watts': 'input reserve', 'short': 'USB status', 'delay': 'deadline overrun'}
       if case in expected:
         assert reason == expected[case]

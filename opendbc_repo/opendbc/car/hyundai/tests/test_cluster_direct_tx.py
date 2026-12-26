@@ -39,6 +39,11 @@ def configuration(monkeypatch):
   return values, make
 
 
+def lamps(indicators):
+  """As card.py hands it over: the NAV lamp is green while navigation holds the speed."""
+  return indicators[0], 2 if indicators[1] else 0
+
+
 @pytest.mark.parametrize("mode,tracks,longitudinal,bus", [(0, 0, False, 1), (0, 1, True, 1), (1, 0, True, 0),
                                                        (2, 0, True, 0), (3, 1, False, 0)])
 @pytest.mark.parametrize("corner_setting", [0, 1, 2])
@@ -120,7 +125,7 @@ def test_ev6_mode0_apply_display(configuration, monkeypatch, age, side, directio
     sm["modelV2"].timestampEof = t
     reader.update([(t, scan(1, counter, 12.))], sm["modelV2"], cs.out, t)
   controller.raw_display_corners = reader
-  controller.ev6_indicator_tick = (STAMP, *executing_indicators(sm, cs.out, cc, STAMP))
+  controller.ev6_indicator_tick = (STAMP, *lamps(executing_indicators(sm, cs.out, cc, STAMP)))
   _, packets = controller.update(cc.as_reader(), cs, STAMP + age)
   decoder = CANParser("hyundai_canfd_generated", [("SCC_CONTROL", 50), ("ADRV_0x1ea", 20)], 1)
   assert decoder.update([STAMP + age, packets]) >= {0x1a0, 0x1ea}
@@ -128,7 +133,7 @@ def test_ev6_mode0_apply_display(configuration, monkeypatch, age, side, directio
   assert (lanes["LANELINE_CURVATURE"], lanes["LANELINE_CURVATURE_DIRECTION"]) == ((4, 0) if side == "left" else (3, 1))
   assert (lanes["LF_DETECT"], lanes["RF_DETECT"], lanes["LR_DETECT"], lanes["RR_DETECT"]) == (1, 1, 0, 0)
   assert (lanes["LEFT_BLINK_HOLD"], lanes["RIGHT_BLINK_HOLD"]) == (0, 0)
-  assert (lanes["HDA_MODE2"], lanes["LANE_CHANGING"], scc["NSCCOper"]) == ((0, direction, 2) if age == 0 else (0, 0, 0))
+  assert (lanes["HDA_MODE2"], lanes["LANE_CHANGING"], scc["NSCCOper"]) == ((1, direction, 2) if age == 0 else (1, 0, 0))
 
 
 @pytest.mark.parametrize("mode", [1, 2])
@@ -165,7 +170,7 @@ def test_ev6_camera_animation_changes_only_the_idle_direction(configuration, mon
     if lfa_available:
       cs.lfa = dict(cs.cp_cam.vl["LFA"])
     cs.adrv_0x1ea = dict(cs.cp_cam.vl[name])
-    controller.ev6_indicator_tick = (tick, *executing_indicators(sm, state, cc, STAMP, pcm_cruise=cp.pcmCruise))
+    controller.ev6_indicator_tick = (tick, *lamps(executing_indicators(sm, state, cc, STAMP, pcm_cruise=cp.pcmCruise)))
     _, packets = controller.update(cc.as_reader(), cs, STAMP)
     lane, = [msg for msg in packets if msg[0] == 0x1ea]
     decoder = CANParser(dbc, [(name, 20)], controller.CAN.ECAN)
@@ -217,7 +222,7 @@ def test_ev6_measured_lane_animation_on_both_harnesses(configuration, monkeypatc
   else:
     cs.cp = parsers[Bus.pt]
     assert cs.cp.update([STAMP, [stock]]) == {0x1ea}
-  controller.ev6_indicator_tick = (STAMP, *executing_indicators(sm, cs.out, cc, STAMP, pcm_cruise=cp.pcmCruise))
+  controller.ev6_indicator_tick = (STAMP, *lamps(executing_indicators(sm, cs.out, cc, STAMP, pcm_cruise=cp.pcmCruise)))
   _, packets = controller.update(cc.as_reader(), cs, STAMP)
   output, = [msg for msg in packets if msg[0] == 0x1ea]
   display = CANParser(dbc, [(name, 20)], controller.CAN.ECAN)

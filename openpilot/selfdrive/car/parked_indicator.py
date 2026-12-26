@@ -1,4 +1,4 @@
-"""Short-lived, parked-only requests from the vehicle settings page."""
+"""Short-lived requests of the indicator buttons on the vehicle settings page, parked or driving."""
 import math
 import time
 from pathlib import Path
@@ -38,9 +38,18 @@ class ParkedIndicator:
     except OSError:
       pass
 
-  def reply(self, stamp, accepted, reason=None, *, setting=None, gear=None):
+  def progress(self, report, reason=None):
+    """How far the indicator of a press while driving is. A reason ends it."""
+    try:
+      atomic_json(self.root / "drive.json", {**report, "done": reason is not None, "reason": reason})
+    except OSError:
+      pass
+
+  def reply(self, stamp, accepted, reason=None, *, setting=None, gear=None, mode=None):
     try:
       receipt = {"stamp": stamp, "accepted": accepted, "reason": reason}
+      if mode is not None:
+        receipt["mode"] = mode
       if not accepted:
         if setting is not None:
           receipt["testSetting"] = setting

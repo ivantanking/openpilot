@@ -1,10 +1,11 @@
-"""Parked Hyundai/Kia indicator test requested by the local settings page."""
+"""Hyundai/Kia indicator buttons of the local settings page: a confirmed test while parked, seven flashes while driving."""
 import asyncio
 import time
 from urllib.parse import urlsplit
 
 from aiohttp import web
 
+from openpilot.selfdrive.car.drive_indicator import LONGEST
 from openpilot.selfdrive.car.parked_indicator import ACCEPT_WINDOW, DURATION, FLASH_COUNT, ROOT
 from openpilot.selfdrive.carrot.bluetooth.model import atomic_json, read_json
 
@@ -34,6 +35,18 @@ def unavailable_reason(params):
   return None
 
 
+def drive_state(now):
+  """The last press while driving: whether it still runs, the flashes so far and why it ended."""
+  value = read_json(ROOT / "drive.json", {})
+  if not isinstance(value, dict) or type(value.get("stamp")) not in (int, float) or not 0 <= now - value["stamp"] < LONGEST + 5:
+    return {"active": False}
+  return {"active": value.get("done") is not True, **{key: value.get(key) for key in ("side", "flashes", "changing", "reason")}}
+
+
+async def indicator_state(request):
+  return web.json_response({"ok": True, **drive_state(time.monotonic())}, headers={"Cache-Control": "no-store"})
+
+
 async def parked_indicator(request):
   origin = urlsplit(request.headers.get("Origin", ""))
   if origin.netloc != request.host or origin.scheme != request.scheme or request.headers.get("Sec-Fetch-Site") == "cross-site":
@@ -46,13 +59,16 @@ async def parked_indicator(request):
     return web.json_response({"ok": False, "reason": reason}, status=409)
   stamp = time.monotonic()
   previous = read_json(ROOT / "request.json", {})
-  if isinstance(previous, dict) and stamp - previous.get("stamp", 0) < 1:
+  pause = .4 if drive_state(stamp)["active"] else 1  # turning it off has to be quick
+  if isinstance(previous, dict) and stamp - previous.get("stamp", 0) < pause:
     return web.json_response({"ok": False, "reason": "busy"}, status=409)
   atomic_json(ROOT / "request.json", {"stamp": stamp, "side": side})
   for _ in range(round(ACCEPT_WINDOW / .05) + 2):
     await asyncio.sleep(.05)
     receipt = read_json(ROOT / "reply.json", {})
     if isinstance(receipt, dict) and receipt.get("stamp") == stamp:
+      if receipt.get("accepted") is True and receipt.get("mode") in ("drive", "off"):
+        return web.json_response({"ok": True, "mode": receipt["mode"]})
       if receipt.get("accepted") is True:
         while time.monotonic() < stamp + DURATION + .5:
           lamp = read_json(ROOT / "lamp.json", {})

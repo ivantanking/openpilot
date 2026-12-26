@@ -12,7 +12,7 @@ from typing import Any
 
 from aiohttp import web
 from openpilot.common import sunny_models
-from openpilot.common.egpu_diagnostics import usb_link_diagnostics, watchdog_reason
+from openpilot.common.egpu_diagnostics import LOW_VOLTAGE, usb_link_diagnostics, watchdog_reason
 from openpilot.common.jetlink_status import diagnostics as jetlink_diagnostics
 from openpilot.common.egpu_recovery_status import read_status as read_egpu_recovery
 
@@ -253,8 +253,8 @@ def connection_state(payload, params, runtime):
   stopped = payload.get('state') == 'error' and payload.get('error_code') == 'runtime'
   if not stopped and payload.get('state') not in ('installed', 'compiled', 'waiting_power'):
     return
-  # The power watch keeps the eGPU off until the next start of the device.
-  if watchdog_reason() in ('bridge voltage', 'Panda voltage'):
+  # Off until modeld sees the supply recover in Park (egpu_voltage_recovery), or the device restarts.
+  if watchdog_reason() in LOW_VOLTAGE:
     payload.update(state='low_voltage', error_code=None)
     return
   if stopped:

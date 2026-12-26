@@ -869,7 +869,7 @@ def test_card_names_the_missing_connection_only_while_the_car_is_on(feature, mon
 
 @pytest.mark.parametrize('reason,state,code,expected', [
   ('bridge voltage', 'installed', None, 'low_voltage'), ('Panda voltage', 'error', 'runtime', 'low_voltage'),
-  ('bridge budget', 'installed', None, 'installed'), (None, 'error', 'runtime', 'error'), ('bridge voltage', 'error', 'model_missing', 'error')])
+  ('high voltage', 'error', 'runtime', 'error'), ('bridge budget', 'installed', None, 'installed'), (None, 'error', 'runtime', 'error'), ('bridge voltage', 'error', 'model_missing', 'error')])
 def test_card_says_when_low_vehicle_voltage_stopped_the_egpu(feature, monkeypatch, reason, state, code, expected):
   from openpilot.common import chestnut_usb
   monkeypatch.setattr(chestnut_usb, 'get_usbgpu_devices', lambda: [SimpleNamespace(speed_mbps=5000)])

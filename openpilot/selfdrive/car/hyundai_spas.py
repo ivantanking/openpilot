@@ -1,6 +1,7 @@
 """Comma SPAS transport for the existing physical-indicator intent policy."""
 import math
 
+from openpilot.selfdrive.car.drive_indicator import DriveIndicator, LONGEST
 from openpilot.selfdrive.car.parked_indicator import ParkedIndicator, DURATION, FLASH_COUNT
 
 from opendbc.car.hyundai.spas import Session, PatchSequence, frame, SPAS
@@ -27,6 +28,8 @@ class SpasSignals:
     self.web_flashes = 0
     self.web_lit = False
     self.web_active = False
+    self.drive = None        # DriveIndicator while a press of the web button while driving is running
+    self.drive_report = None
     self.test_setting = 0
     self.test_request = None
     self.test_until = 0.
@@ -133,6 +136,43 @@ class SpasSignals:
     self.web_indicator.finish(self.web_feedback_stamp, confirmed, reason, flashes=self.web_flashes, stock_restored=confirmed)
     self.web_feedback_stamp = None
 
+  def end_drive(self, reason):
+    if self.drive is not None:
+      self.web_indicator.progress(self.drive.report, reason)
+      self.drive = self.drive_report = None
+
+  def start_drive(self, tap, cs, now, healthy, continuous):
+    """Returns why a press while driving is refused. The Panda checks the lever, the stock messages and the handover itself."""
+    checks = (
+      (str(cs.gearShifter) == 'drive', 'not_in_drive'),
+      (cs.canValid, 'controller_or_can_not_ready'),
+      (self.driver_count >= 3 and 0 <= now-self.driver_at < .5, 'stalk_data_not_ready'),
+      (not self.driver_override, 'driver_override'),
+      (self.session.state == 'idle' and self.web_feedback_stamp is None, 'spas_session_busy'),
+      (self.session.stock_ready(now), 'stock_spas_not_ready'),
+      (self.session.stock_available(now), 'stock_conflict'),
+      (self.session.stock_direction == 0 and not (cs.leftBlinker or cs.rightBlinker), 'indicator_active'),
+      (getattr(cs, 'turnLampPhaseValid', False) and str(cs.turnLampState) == 'dark', 'lamp_feedback_missing'),
+      (healthy and continuous, 'control_state_not_ready'),
+    )
+    reason = next((code for passed, code in checks if not passed), None)
+    if reason is None:
+      self.drive = DriveIndicator(tap[0], tap[1], now)
+    return reason
+
+  def drive_ends(self, cs, sm, now, healthy, continuous):
+    if self.driver_override:
+      return 'driver_override'
+    if not healthy or not continuous or str(cs.gearShifter) != 'drive':
+      return 'control_state_not_ready'
+    if self.session.request == self.drive.request and self.session.reason:
+      return self.session.reason
+    lane = None
+    if 'modelV2' in sm.valid and sm.valid['modelV2'] and sm.alive['modelV2'] and 0 <= now-sm.recv_time['modelV2'] < .35:
+      meta = sm['modelV2'].meta
+      lane = str(meta.laneChangeState), str(meta.laneChangeDirection)
+    return self.drive.update(now, str(cs.turnLampState) if getattr(cs, 'turnLampPhaseValid', False) else 'unknown', lane)
+
   def update(self, cs, sm, now, initialized, controller_frame=None):
     if not self.enabled:
       return []
@@ -151,6 +191,7 @@ class SpasSignals:
       if self.web_feedback_stamp is not None:
         self.web_indicator.finish(self.web_feedback_stamp, False, 'kick_disabled', flashes=self.web_flashes)
         self.web_feedback_stamp = None
+      self.end_drive('kick_disabled')
       self.status = 'kick_disabled'
       return self.session.update(now, healthy=False)
     if self.worker is None and initialized and now >= self.worker_retry:
@@ -174,6 +215,15 @@ class SpasSignals:
     if now >= self.settings_at:
       setting = 0 if self.kick else self.params.get_int('CanfdBlinkerTest')
       tap = self.web_indicator.take(now)
+      if tap is not None and self.drive is not None:
+        # Any press while it flashes turns it off
+        self.end_drive('pressed_again')
+        self.web_indicator.reply(tap[0], True, mode='off')
+        tap = None
+      elif tap is not None and str(cs.gearShifter) != 'park' and setting == self.test_setting == 0 and self.test_request is None:
+        reason = self.start_drive(tap, cs, now, healthy, continuous)
+        self.web_indicator.reply(tap[0], reason is None, reason, gear=str(cs.gearShifter), mode='drive')
+        tap = None
       web_request = tap is not None and setting == self.test_setting == 0 and self.test_request is None
       accepted = False
       reason = None
@@ -265,6 +315,16 @@ class SpasSignals:
         taps = [e for e in taps if isinstance(e, dict) and fresh(e.get('time'), now, .4)]
         if taps:
           request, direction = taps[-1].get('id'), taps[-1].get('direction')
+    if self.drive is not None:
+      reason = self.drive_ends(cs, sm, now, healthy, continuous)
+      if reason is None:
+        request, direction = self.drive.request, self.drive.side
+        if self.drive.report != self.drive_report:
+          self.drive_report = self.drive.report
+          self.web_indicator.progress(self.drive_report)
+      else:
+        self.end_drive(reason)
+        request = direction = None
     web_guard_valid = False
     if self.test_request is not None:
       cc, ss = sm['carControl'], sm['selfdriveState']
@@ -323,7 +383,9 @@ class SpasSignals:
     parked_selected = direct or self.test_setting >= 5 or now < self.direct_cooldown
     sends = self.session.update(now, healthy=healthy, request=None if parked_selected else request,
                                 direction=None if parked_selected else direction,
-                                duration=DURATION if self.web_active else 3. if self.test_request is not None else 300., driver_override=self.driver_override)
+                                duration=DURATION if self.web_active else LONGEST if self.drive is not None else 3. if self.test_request is not None else 300., driver_override=self.driver_override)
+    if self.drive is not None and self.session.request != self.drive.request:
+      self.end_drive('spas_session_busy')
     if self.web_active:
       self.finish_web_test(cs, now, web_guard_valid)
     self.hold_value = 1  # suppress the old USB2CAN/automatic-lane hold while selected

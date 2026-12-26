@@ -36,6 +36,7 @@ _FAULT_TAGS = {
   'low Panda supply voltage': 'Panda voltage',
   'supply fault': 'supply fault',
   'voltage outside qualified window': 'bridge voltage',
+  'voltage above qualified window': 'high voltage',
   'current unavailable or bridge budget exhausted': 'bridge budget',
   'late voltage sample': 'late sample',
   'late snapshot check': 'late snapshot',
@@ -215,7 +216,9 @@ def board_budget_uw(direct):
 def bridge_power_uw(mv, ma, fault, *, direct=None):
   if type(fault) is not bool or fault:
     raise PowerFault('supply fault')
-  if type(mv) is not int or not MIN_MV <= mv <= 16000:
+  if type(mv) is int and mv > 16000:
+    raise PowerFault('voltage above qualified window')
+  if type(mv) is not int or mv < MIN_MV:
     raise PowerFault('voltage outside qualified window')
   budget = BRIDGE_BUDGET_UW if direct is None else board_budget_uw(direct)
   # Never spend the current reserve by drawing more amps at lower voltages.
