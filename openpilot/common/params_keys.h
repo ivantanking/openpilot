@@ -165,15 +165,12 @@ inline static std::unordered_map<std::string, ParamKeyAttributes> keys = {
     {"TrafficLight", {CLEAR_ON_MANAGER_START, STRING} },
 
     {"ApiCache_NavDestinations", {PERSISTENT, STRING}},
-    {"NavDestination", {PERSISTENT, STRING}},
+    {"NavDestination", {PERSISTENT | DONT_LOG, STRING}},
     {"NavDestinationTemporary", {CLEAR_ON_MANAGER_START | CLEAR_ON_OFFROAD_TRANSITION | DONT_LOG, STRING}},
-    {"NavDestinationWaypoints", {CLEAR_ON_MANAGER_START | CLEAR_ON_OFFROAD_TRANSITION, STRING}},
+    {"NavDestinationWaypoints", {CLEAR_ON_MANAGER_START | CLEAR_ON_OFFROAD_TRANSITION | DONT_LOG, STRING}},
     {"NavPastDestinations", {PERSISTENT, STRING}},
     {"NavSettingLeftSide", {PERSISTENT, BOOL}},
     {"NavSettingTime24h", {PERSISTENT, BOOL}},
-    {"MapboxStyle", {PERSISTENT, INT}},
-    {"MapboxPublicKey", {PERSISTENT, STRING}},
-    {"MapboxSecretKey", {PERSISTENT, STRING}},
     {"GMapKey", {PERSISTENT, STRING}},
     {"SearchInput", {PERSISTENT, INT}},
 
@@ -351,6 +348,10 @@ inline static std::unordered_map<std::string, ParamKeyAttributes> keys = {
     {"CanfdBlinkerKickMode", {PERSISTENT, INT, "0"}},
     {"CanfdBlinkerControl", {PERSISTENT, BOOL, "0"}},
     {"CanfdBlinkerTest", {CLEAR_ON_MANAGER_START, INT, "0"}},
+    {"Ev6NavSignal", {PERSISTENT, BOOL, "1"}},  // automatic turn signals for route turns (needs CanfdBlinkerKick)
+    {"Ev6NavSignalTest", {CLEAR_ON_MANAGER_START, INT, "0"}},  // in P: 1 left, 2 right
+    {"Ev6NavSignalStatus", {CLEAR_ON_MANAGER_START, STRING}},
+    {"Ev6PhoneSignal", {CLEAR_ON_MANAGER_START, JSON}},  // phone turn-signal buttons {side, id, time}
     {"CanfdDebug", {PERSISTENT, INT, "0"}},
 
     {"SoundVolumeAdjust", {PERSISTENT, INT, "100"}},
@@ -459,6 +460,7 @@ inline static std::unordered_map<std::string, ParamKeyAttributes> keys = {
     {"DriverMonitoringSessionDisabled", {CLEAR_ON_MANAGER_START | CLEAR_ON_IGNITION_ON, BOOL}},
     {"DriverMonitoringMode", {PERSISTENT, INT, "0"}},
     {"CarrotVisionEnabled", {PERSISTENT, BOOL, "0"}},
+    {"CarrotVisionViewers", {PERSISTENT, INT, "1"}},
     {"MuteDoor", {PERSISTENT, INT, "0"}},
     {"MuteSeatbelt", {PERSISTENT, INT, "0"}},
 
