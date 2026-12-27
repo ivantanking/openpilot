@@ -1,5 +1,9 @@
 // The cockpit's words. Written in Traditional Chinese in the page, translated when shown: zh-tw | en | zh | ko
-const ROWS=`地圖|Map|地图|지도
+const ROWS=`座艙 APP 有新版|A new cockpit app is available|座舱 APP 有新版|콕핏 앱 새 버전이 있습니다
+點「前往更新」，再選「檢查更新」或「安裝更新」。之後有新版時 APP 會自動詢問。|Tap Open update, then Check for updates or Install update. After this, the app asks by itself.|点“前往更新”，再选“检查更新”或“安装更新”。之后有新版时 APP 会自动询问。|‘업데이트 열기’를 누른 뒤 ‘업데이트 확인’ 또는 ‘새 버전 설치’를 선택하세요. 이후에는 앱이 자동으로 물어봅니다.
+稍後|Later|稍后|나중에
+前往更新|Open update|前往更新|업데이트 열기
+地圖|Map|地图|지도
 駕駛視覺|Drive|驾驶视觉|주행 화면
 實況|Live|实况|실시간
 音樂|Music|音乐|음악
@@ -15,6 +19,8 @@ const ROWS=`地圖|Map|地图|지도
 C4 已連線|C4 connected|C4 已连接|C4 연결됨
 C3X 已連線|C3X connected|C3X 已连接|C3X 연결됨
 車機 已連線|Device connected|车机 已连接|장치 연결됨
+車機連線中斷|Device disconnected|车机连接中断|장치 연결 끊김
+畫面可能已停住，請看車機螢幕與路況|The picture may stand still. Look at the device and the road|画面可能已停住，请看车机屏幕与路况|화면이 멈췄을 수 있습니다. 장치 화면과 도로를 확인하세요
 C4 連線中斷|C4 disconnected|C4 连接中断|C4 연결 끊김
 C3X 連線中斷|C3X disconnected|C3X 连接中断|C3X 연결 끊김
 車機 連線中斷|Device disconnected|车机 连接中断|장치 연결 끊김
