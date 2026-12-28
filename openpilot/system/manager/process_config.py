@@ -127,9 +127,9 @@ def driving_scene_objects(started: bool, params: Params, CP: car.CarParams) -> b
 
 
 def scene_world(started: bool, params: Params, CP: car.CarParams) -> bool:
-  """The map under the device's 3D scene."""
+  """The map under the device's 3D scene and the bends of the road for the map curve speed."""
   device_type = HARDWARE.get_device_type()
-  return started and device_type in ('tizi', 'mici') and scene_shown(params, device_type)
+  return started and device_type in ('tizi', 'mici') and (params.get_bool('SunnyMapCurve') or scene_shown(params, device_type))
 
 
 def scene_shown(params: Params, device_type: str) -> bool:
@@ -141,6 +141,11 @@ def scene_shown(params: Params, device_type: str) -> bool:
   from openpilot.selfdrive.ui.layout_profile import device_layout, large_display_layout
   style = device_layout("c4") if device_type == 'mici' else large_display_layout()
   return bool(style["scene_style"])
+
+
+def parking_record(started: bool, params: Params, CP: car.CarParams) -> bool:
+  from openpilot.selfdrive.carrot.parking_record import wanted
+  return started and wanted()
 
 
 def ev6_servo_learning(started: bool, params: Params, CP: car.CarParams) -> bool:
@@ -246,6 +251,7 @@ procs = [
   PythonProcess("sceneobjectd", "openpilot.selfdrive.ui.onroad.scene_objects",
                 driving_scene_objects, enabled=TICI, spawn=True),
   PythonProcess("sceneworldd", "openpilot.selfdrive.navigation.sceneworldd", scene_world, enabled=TICI),
+  PythonProcess("parkingrecordd", "openpilot.selfdrive.carrot.parking_record", parking_record, enabled=TICI),
   PythonProcess("mapsd", "openpilot.selfdrive.navigation.mapsd", only_onroad),
   PythonProcess("pandad", "openpilot.selfdrive.pandad.pandad", always_run),
   PythonProcess("paramsd", "openpilot.selfdrive.locationd.paramsd", only_onroad),

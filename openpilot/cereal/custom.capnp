@@ -49,7 +49,8 @@ struct CarrotMan @0x81c2f05a394cf4af {
 	positionMonoTime @34 : UInt64; # time of the fused/predicted position
 	positionSource @35 :Text;
 	positionHeadingValid @36 :Bool;
-  routeCurveKph @37 :Float32; # zero when no matched route curve
+  routeCurveKph @37 :Float32; # zero when no matched curve of the route or the road
+  externalNavigation @38 :Bool; # another app guides, not only cameras or zones reported by the car
 }
 
 struct CarrotNaviState @0xaedffd8f31e7b55d {
@@ -285,7 +286,13 @@ struct CameraSpeedSign @0xb86e6369214c01c8 {
   diameter @5 :Float32; # native road-camera crop pixels
 }
 
-struct CustomReserved8 @0xf416ec09499d9d19 {
+struct ParkingRecord @0xf416ec09499d9d19 {
+  # One of the two: a JSON text with the plan or the painted spaces, or a picture.
+  info @0 :Text;
+  camera @1 :Text;  # wide or road
+  frameId @2 :UInt32;
+  timestampEof @3 :UInt64;
+  jpeg @4 :Data;
 }
 
 struct CustomReserved9 @0xa1680744031fdb2d {

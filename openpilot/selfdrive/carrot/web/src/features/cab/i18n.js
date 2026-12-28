@@ -174,6 +174,8 @@ GPS 訊號中斷|No GPS signal|GPS 信号中断|GPS 신호 없음
 舊版座艙|Earlier cockpit|旧版座舱|이전 콕핏
 Live View、車燈環視與駐車模型|Live View, lamps and the parked car|Live View、车灯环视与驻车模型|Live View, 등화와 주차 모델
 開啟|Open|打开|열기
+RSPA 錄製|RSPA recording|RSPA 录制|RSPA 녹화
+把原廠停車輔助的動作錄進 rlog|Record the car's own parking assistant in the rlog|把原厂停车辅助的动作录进 rlog|순정 주차 보조 동작을 rlog에 기록
 關閉車機|Turn off the device|关闭车机|장치 끄기
 停妥並排入 P 檔後可用|Available in P|停稳并挂入 P 挡后可用|P단 정차 시 사용할 수 있습니다
 關機|Turn off|关机|끄기
@@ -291,6 +293,7 @@ GPU 圖示|GPU sign|GPU 图标|GPU 아이콘
 搜尋地址、店名|Address or name of a place|搜索地址、店名|주소 또는 장소 이름
 下載導航資料|Download navigation data|下载导航数据|내비게이션 데이터 받기
 地圖資料|Map data|地图数据|지도 데이터
+其他導航 App 使用中，這裡的導航暫停|Another navigation app is in use. This one is paused|其他导航 App 使用中，这里的导航暂停|다른 내비 앱 사용 중. 여기 안내는 일시 중지됨
 離線地圖國家|Offline map country|离线地图国家|오프라인 지도 국가
 下載離線地圖|Download offline map|下载离线地图|오프라인 지도 받기
 開始導航|Start|开始导航|안내 시작
@@ -330,6 +333,7 @@ GPU 圖示|GPU sign|GPU 图标|GPU 아이콘
 最愛|Favourites|收藏|즐겨찾기
 清除全部最近去過|Clear all recent places|清除全部最近去过|최근 장소 모두 지우기
 目前導航：|Now going to: |目前导航：|현재 안내: 
+沿路線行駛|Follow the route|沿路线行驶|경로를 따라 주행
 正在規劃路線…|Calculating the route…|正在规划路线…|경로 계산 중…
 換目的地|Another destination|换目的地|목적지 변경
 時間依道路速限估算，沒有即時路況。|Times follow the speed limits, there is no live traffic.|时间依道路限速估算，没有实时路况。|시간은 제한속도 기준이며 실시간 교통 정보는 없습니다.
@@ -354,6 +358,7 @@ const TABLE={};LANGUAGES.forEach((lang,i)=>{if(i)TABLE[lang]=new Map(ROWS.map(r=
 /** Texts with something inside. One rule per language in the order en, zh, ko. */
 const RULES=[
   [/^正在規劃路線：(.*)$/,'Planning the route: $1','正在规划路线：$1','경로 계산 중: $1'],
+  [/^導航中：(.*)$/,'On the way: $1','导航中：$1','안내 중: $1'],
   [/^前方 $/,'in ','前方 ','앞 '],
   [/^剩餘 $/,'Remaining ','剩余 ','남은 거리 '],
   [/^多 (\d+) 分$/,'+$1 min','多 $1 分','+$1분'],

@@ -959,6 +959,9 @@ def _fill_cluster_scene(values, stock, slots, *, ccnc, other_stock=None, generat
     values.update({detect: _CCNC_SCENE_TYPES[kind] if ccnc else 1, d_key: distance, y_key: lateral})
 
 
+V_CRUISE_UNSET = 255  # as in the driving software
+
+
 class LaneChangeLamp:
   """HDA_MODE2, the lane change icon between the steering wheel and the lane icon: 0 dark, 1 grey while we steer,
   2 green while a lane change with the blinker is possible."""
@@ -1419,6 +1422,9 @@ def _cluster_cruise_display(CS, CC, hud_control, display_lead):
   values = {}
   values["SETSPEED"] = (6 if hdp_active else 3 if cruise_enabled else 1) if main_enabled else 0
   values["SETSPEED_HUD"] = (5 if hdp_active else 3 if cruise_enabled else 1) if main_enabled else 0
+  if not cruise_enabled and getattr(CS.out, "vCruise", 0) == V_CRUISE_UNSET:
+    # Until the driver has set a speed, hud_control carries the limit of the road or the curve. That is no set speed.
+    values["SETSPEED"] = values["SETSPEED_HUD"] = 0
 
   set_speed_in_units = hud_control.setSpeed * (CV.MS_TO_KPH if CS.is_metric else CV.MS_TO_MPH)
   values["vSetDis"] = int(set_speed_in_units + 0.5)
@@ -1790,6 +1796,11 @@ def create_ccnc_messages(CP, packer, CAN, frame, CC, CS, hud_control,
         edits = _sorento_hud_edits(sorento_hud, cruise, CS, CC, hud_control, target_lane, sorento_change, lane_curve, centering, now_nanos)
         if nav_lamp and not sorento_hud["NAV_ICON"]:
           edits["NAV_ICON"] = nav_lamp
+        if assist and CS.adrv_0x1ea is None:
+          # Without the three-lane frame there is no HDA_MODE2: use the icon of each side in this frame.
+          for side, blind in (("LEFT", CS.out.leftBlindspot), ("RIGHT", CS.out.rightBlindspot)):
+            if not sorento_hud[f"LCA_{side}_ICON"]:
+              edits[f"LCA_{side}_ICON"] = 1 if blind else assist
         if sorento_hud_three_lane and CP.openpilotLongitudinalControl:
           _sorento_standby_hud(edits, sorento_hud, CS, CC, now_nanos)
         ret.append(_patch_cluster_frame(packer, CAN.ECAN, camera, "ADRV_0x161", 0x161, sorento_hud, edits))

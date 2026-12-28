@@ -4,6 +4,7 @@ import {createTranslator,pickLanguage} from '../features/cab/i18n.js';
 import {createMapHome} from '../features/cab/map_home.js';
 import {distanceText,routeCoordinates,tripSummary,turnKind,TURN_WORDS} from '../features/cab/route.js';
 import {TURN_ICONS} from '../features/cab/turn_icons.js';
+import {keepRoute} from '../features/cab/steady_link.js';
 import {createVoice} from '../features/cab/voice.js';
 import {installNavKeyboard} from '../features/cockpit/nav_keyboard.js';
 import {KINDS,ROUTE_NAMES,far,icon,minutes,nameOf,onlyPlace,routeNote,samePlace} from '../features/navigator/format.js';
@@ -98,6 +99,7 @@ function render(){
   if(locked)keyboard?.hide();
   $('panel').hidden=view==='drive';$('planMap').hidden=view==='drive'||along;$('driveMap').hidden=$('drive').hidden=$('bar').hidden=view!=='drive';
   $('foot').hidden=view!=='routes';$('star').hidden=view!=='routes'||!target;$('mapConfig').hidden=view!=='pick'||purpose!=='go'||along||!!kind;
+  if($('mapConfig').hidden)$('mapConfig').open=false;
   $('clearQuery').hidden=!$('query').value;
   if(view==='pick'||view==='search'){
     head(along?'沿途加停靠點':purpose!=='go'?PURPOSES[purpose]:kind?KINDS[kind]:locked?'要去哪裡？':'',locked?'停車後可以打字搜尋':'');
@@ -218,6 +220,7 @@ $('clearQuery').onclick=()=>{$('query').value='';void search();if(!embed)$('quer
 /** One step back. False: nothing left to go back to. */
 function back(){
   if(keyboard?.back())return true;
+  if(!$('mapConfig').hidden&&$('mapConfig').open){$('mapConfig').open=false;return true;}
   if(along)return false;
   if(view==='routes'){asked++;busy=false;status();if(embed&&active&&samePlace(active,target)||purpose==='closed')return false;target=null;open(!embed&&active?'drive':'pick');return true;}
   if(purpose==='stop'&&target){purpose='go';$('query').value='';results=[];kind='';void compare();return true;}
@@ -225,6 +228,8 @@ function back(){
   if(!embed&&active&&view==='pick'){open('drive');return true;}
   return false;
 }
+// The map data has the whole panel while it is open, instead of half of it below a list that no longer fits
+$('mapConfig').addEventListener('toggle',()=>{root.classList.toggle('config',$('mapConfig').open);$('mapConfig').scrollTop=0;});
 $('formBack').onclick=$('back').onclick=()=>{if(!back())say(window,'carrot-navigation-closed');};
 
 // ---- the data for searching and routing
@@ -244,14 +249,14 @@ $('dataButton').onclick=()=>{$('dataButton').disabled=true;void data(true);};
 // ---- guidance on this page: the same map as in the cockpit
 let map=null,route={coordinates:[],instruction:null},paused=false,lastFrame=0,voiceOn=false;const voice=createVoice(window),follow={next:0,busy:false,state:''};
 try{voiceOn=localStorage.getItem('carrot-navigation-voice')==='on';}catch{}
-const ROUTE_STATES={no_route:'找不到路線',no_data:'請先下載導航資料',searching:'正在規劃路線…',arrived:'已抵達',idle:'等待車機'};
+const ROUTE_STATES={ready:'沿路線行駛',no_route:'找不到路線',no_data:'請先下載導航資料',searching:'正在規劃路線…',external:'其他導航 App 使用中，這裡的導航暫停',arrived:'已抵達',idle:'等待車機'};
 async function followRoute(at){
   if(follow.busy||at<follow.next)return;follow.busy=true;
   try{
-    const value=await json('/api/navigation/route_view');route={coordinates:routeCoordinates(value),instruction:value.instruction||null,id:value.route_id||0};
+    const value=await json('/api/navigation/route_view');route=keepRoute(route,{coordinates:routeCoordinates(value),instruction:value.instruction||null,id:value.route_id||0},at,!!active);
     map?.setRoute(route.coordinates,String(route.id));
-    if(!route.instruction){const d=await json('/api/navigation/destination');follow.state=d.route_state;active=d.destination;if(!active&&view==='drive'){if(follow.state==='arrived')status('已抵達目的地');open('pick');void refresh();}}
-  }catch{route={coordinates:[],instruction:null};follow.state='offline';}
+    if(!value.instruction){const d=await json('/api/navigation/destination');follow.state=d.route_state;active=d.destination;if(!active)route=keepRoute(route,null,at,false);if(!active&&view==='drive'){if(follow.state==='arrived')status('已抵達目的地');open('pick');void refresh();}}
+  }catch{route=keepRoute(route,null,at,!!active);follow.state='offline';}
   finally{follow.busy=false;follow.next=now()+1000;}
 }
 function guide(){
