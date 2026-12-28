@@ -115,7 +115,7 @@ def _scene_light(state, sm, now):
     return None
   light = state.setdefault('scene_light', SceneLight())
   light.update(1, now, max(100. - sm['wideRoadCameraState'].exposureValPercent, 0.), 0.)
-  return {'night': light.night, 'tunnel': False}
+  return {'night': light.night, 'tunnel': False, 'ambient': light.night}
 
 
 def _scene_status(state):
@@ -126,9 +126,11 @@ def _scene_status(state):
   from opendbc.car.moving_contacts import turn_rate
   from openpilot.selfdrive.ui.onroad.scene_hold import SceneHold
   from openpilot.selfdrive.ui.onroad.scene_objects import cockpit_classifications, signal_hint
+  from openpilot.selfdrive.ui.onroad.scene_parking import ParkingSpaces, nearest_free, occupied
   from openpilot.selfdrive.ui.onroad.scene_radar_classes import RadarClasses
   from openpilot.selfdrive.ui.scc_lead_monitor import SccLeadMonitor
   from openpilot.selfdrive.ui.side_handover import SideHandover, gather
+  from openpilot.selfdrive.ui.signal_hold import SignalHold
   from openpilot.selfdrive.ui.vehicle_headings import Headings, radar_targets
 
   if 'scene_sm' not in state:
@@ -148,6 +150,14 @@ def _scene_status(state):
   rows, display['sceneTtlMs'], display['signalHeads'], display['signalTtlMs'], stamp, lenses = cockpit_classifications(
     now, with_stamp=True, with_lenses=True)
   display['signalHint'], display['signalHintTtlMs'] = signal_hint(sm, now)
+  # The same memory as on the device: one picture without the light does not switch it off.
+  car = sm['carState'] if fresh(sm, 'carState', .5, now) and sm['carState'].canValid and not sm['carState'].canTimeout else None
+  planner = 0
+  if fresh(sm, 'longitudinalPlan', .5, now) and not sm['longitudinalPlan'].signalDetectionSuspended:
+    planner = sm['longitudinalPlan'].trafficState
+  display['signalHeads'], display['signalHint'], display['signalLamp'] = state.setdefault('signal_hold', SignalHold()).update(
+    now, tuple(display['signalHeads']), display['signalHint'], planner, *((car.vEgo, turn_rate(car.vEgo, car.steeringAngleDeg)) if car else ()))
+  display['signalTtlMs'] = display['signalHintTtlMs'] = 700
   if 'radar_classes' not in state:
     state['radar_classes'] = RadarClasses()
   display['sceneObjects'], display['radarSceneObjects'] = state['radar_classes'].resolve(sm, rows, stamp, now)
@@ -159,7 +169,6 @@ def _scene_status(state):
   display['rainbow'] = state['rainbow'] and fresh(sm, 'carControl', .5, now) and sm['carControl'].latActive
   display['corners'] = display['headings'] = ()
   display['parkingSectors'] = ()
-  car = sm['carState'] if fresh(sm, 'carState', .5, now) and sm['carState'].canValid and not sm['carState'].canTimeout else None
   radar = sm['radarState'] if fresh(sm, 'radarState', .5, now) else None
   standing = state.setdefault('radar_vehicles', RadarVehicles()).standing(radar, car, now)
   display['standingRadar'] = sorted(standing)
@@ -200,6 +209,19 @@ def _scene_status(state):
     beside = handover.update(seen, car.vEgo, (car.leftBlindspot, car.rightBlindspot), now, front_corners=handover.front_corners(tracks, now))
     display['radarSceneObjects'] = [*display['radarSceneObjects'],
                                     *((kind, d + RADAR_TO_CAMERA, y, None, f'handover:{number}', 400, v) for kind, d, y, number, v, _ in beside)]
+  display['parkingSpaces'] = []
+  if car is not None:
+    speed = -car.vEgo if car.gearShifter == 'reverse' else car.vEgo
+    found = state.setdefault('parking_spaces', ParkingSpaces()).update(now, speed, turn_rate(speed, car.steeringAngleDeg))
+    vehicles = [(row[1], row[2]) for row in (*display['sceneObjects'], *display['radarSceneObjects']) if row[0] != 'person']
+    vehicles += [(d + RADAR_TO_CAMERA, y) for d, y, *_ in display['corners']] + (
+      [(lead.dRel + RADAR_TO_CAMERA, -lead.yRel) for lead in (radar.leadOne, radar.leadTwo) if lead.status] if radar is not None else [])
+    taken = {number for number, corners in found.items() if occupied(corners, vehicles)}
+    nearest = nearest_free(found, taken)
+    display['reversing'] = speed < 0
+    # [number, corners from the camera, 0 marked, 1 a vehicle was seen in it, 2 the nearest without one]
+    display['parkingSpaces'] = [[number, [[round(x, 2), round(y, 2)] for x, y in corners], 1 if number in taken else 2 if number == nearest else 0]
+                                for number, corners in found.items()]
   return display
 
 
