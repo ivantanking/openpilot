@@ -212,22 +212,6 @@ class RouteEngine:
     way, self.moved_at = speed * (now - self.moved_at), now
     return self.progress.coast(way)
 
-  def speed(self):
-    return max(0., float(self.sm['carState'].vEgo)) if self.sm.valid['carState'] and self.sm.alive['carState'] else None
-
-  def follow(self):
-    self.moved_at = time.monotonic()
-    if self.progress is not None:
-      self.progress.update(self.last_position.latitude, self.last_position.longitude, self.last_bearing, self.speed() or 0.)
-
-  def coast(self):
-    """In a tunnel the guidance goes on with our own speed. The destination may also be cleared there."""
-    speed, now = self.speed(), time.monotonic()
-    if self.progress is None or speed is None or self.moved_at is None or self.destination_from_params()[0] != self.nav_destination:
-      return False
-    way, self.moved_at = speed * (now - self.moved_at), now
-    return self.progress.coast(way)
-
   def recompute_route(self):
     if self.last_position is None:
       return
