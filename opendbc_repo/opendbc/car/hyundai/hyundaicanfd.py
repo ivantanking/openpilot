@@ -1707,11 +1707,6 @@ HDA_INFO_FREEWAY = {"LinkClass": 1, "Frwinfo": 0, "SpeedUnit": 1, "SPEED_LIMIT":
                     "TollExist": 0, "TunnelExist": 1, "NEW_SIGNAL_6": 0x000100}
 
 
-# From andy741217/opendbc e833d17b2 (hda-freeway): recorded in a car with a working navigation on a freeway, 41649a0940000100
-HDA_INFO_FREEWAY = {"LinkClass": 1, "Frwinfo": 0, "SpeedUnit": 1, "SPEED_LIMIT": 100, "CountryCode": 410, "MapSource": 1,
-                    "TollExist": 0, "TunnelExist": 1, "NEW_SIGNAL_6": 0x000100}
-
-
 def create_ccnc_messages(CP, packer, CAN, frame, CC, CS, hud_control,
                          disp_angle, left_lane_warning, right_lane_warning,
                          enable_corner_radar, stopping, canfd_debug, paddle_mode, hud_lateral=None, now_nanos=0, show_stock_signs=True,
