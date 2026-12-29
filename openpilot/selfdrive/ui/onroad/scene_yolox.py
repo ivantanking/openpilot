@@ -293,14 +293,6 @@ class YoloDetector:
       self.grid, self.strides = output_grid(side)
       self.side = side
 
-  def set_preview_size(self, reduced):
-    if self.side not in ((256, 160), (192, 128)):
-      raise ValueError("expected YOLOX Nano preview")
-    side = (192, 128) if reduced else (256, 160)
-    if side != self.side:
-      self.grid, self.strides = output_grid(side)
-      self.side = side
-
   def infer(self, image, threshold=None):
     batch = np.ascontiguousarray(image.transpose(2, 0, 1)[None], dtype=np.float32)
     # The session has no threads of its own here: it runs, and is moved, with the calling one.
