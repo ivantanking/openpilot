@@ -14,7 +14,7 @@ from openpilot.selfdrive.controls.radar_constants import RADAR_TO_CAMERA
 from opendbc.car.hyundai.rear_scan import SURROUND_X
 from openpilot.selfdrive.ui.driving_intent import CornerVehicles, RadarVehicles, corner_observations, driving_intent, parking_sectors, turn_near
 from openpilot.selfdrive.ui.onroad.lane_change_path import LaneChangePath
-from openpilot.selfdrive.ui.onroad import scene_ground
+from openpilot.selfdrive.ui.onroad import scene_facts, scene_ground
 from openpilot.selfdrive.ui.onroad.scene_guard import guarded
 from openpilot.selfdrive.ui.onroad.scene_hold import SceneHold
 from openpilot.selfdrive.ui.onroad.scene_radar_classes import RadarClasses
@@ -22,6 +22,8 @@ from openpilot.selfdrive.ui.onroad.scene_rainbow import RainbowRoad, rainbow_roa
 from openpilot.selfdrive.ui.onroad.scene_spacing import place
 from openpilot.selfdrive.ui.onroad.scene_road_paint import WHITE, YELLOW, LaneChangeMarkings, changing_lanes, current_paint, lane_change_paint, read_paint
 from openpilot.selfdrive.ui.onroad.scene_signals import SignalDirection
+from openpilot.selfdrive.ui.map_facts import MapFacts, edges
+from openpilot.selfdrive.ui.map_signal import BESIDE, HEIGHT, STANDS, MapSignal, told
 from openpilot.selfdrive.ui.signal_hold import SignalHold, main_color
 from openpilot.selfdrive.ui.onroad.scene_light import SceneLight
 from openpilot.selfdrive.ui.onroad import scene_models
@@ -29,7 +31,9 @@ from openpilot.selfdrive.ui.onroad.scene_overhead import BrakeStripes, Overhead,
 from openpilot.selfdrive.ui.onroad.scene_park import ParkedView
 from openpilot.selfdrive.ui.onroad.scene_parked import FREE, NEAREST, TAKEN, ParkingLot
 from openpilot.selfdrive.ui.onroad.scene_parking import ParkingSpaces
-from openpilot.selfdrive.ui.lane_suggestion import LaneSuggester, SlotView, senses_rear, suggestion_text
+from openpilot.selfdrive.ui.beside_zone import MIDDLE, BesideZones
+from openpilot.selfdrive.ui.own_car import own_car, own_paint
+from openpilot.selfdrive.ui.lane_suggestion import LaneSuggester, SlotView, lane, senses_rear, suggestion_text
 from openpilot.selfdrive.ui.onroad.scene_squeeze import Squeeze
 from openpilot.selfdrive.ui.onroad.scene_steady import SteadyActors
 from openpilot.selfdrive.ui.onroad.scene_tunnel import TunnelView, mix
@@ -449,7 +453,8 @@ class RealityScene:
     self.surface_expiry = 0.
     self.signals = self.signal_rows = ()
     self.signal_hint = self.new_hint = None
-    self.signal_hold = SignalHold()
+    self.signal_hold, self.map_signal, self.facts = SignalHold(), MapSignal(), MapFacts()
+    self.signal_distance, self.signals_key = None, ()  # to the light on the map, what a new picture of the lights needs
     self.signal_seen = None  # what the camera recognizes right now
     self.hint_until = 0.
     self.next_objects = 0.
@@ -471,6 +476,7 @@ class RealityScene:
     self.sides, self.accents = scene_ground.Sides(), ()
     self.above, self.over = Overhead(), Overhead()  # as it moves, and as the geometry was made
     self.stripes, self.cause = BrakeStripes(), None
+    self.zones = BesideZones()
     self.slot, self.squeeze, self.squeezed = SlotView(), Squeeze(), None  # free place beside us, room to very close vehicles
     self.solid = None        # SolidModels, None draws the simple shapes and the sprite
     self.solid_tried = False
@@ -501,7 +507,8 @@ class RealityScene:
     self.settings_stamp = None
     self.world = WorldView()
     self.show_world = True
-    self.ego_scale = (1, 1, 1)
+    self.ego_scale = self.chosen_scale = (1, 1, 1)
+    self.chosen_car, self.own_car, self.chosen_paint = 'auto', None, None
     try:
       self.vehicle_scales = json.loads((Path(WEB_DIR) / "src/features/cockpit/vehicle_scales.json").read_bytes())
     except (OSError, ValueError):
@@ -516,11 +523,13 @@ class RealityScene:
       stamp = path.stat().st_mtime_ns
       if stamp != self.settings_stamp:
         settings = json.loads(path.read_bytes())
-        self.ego_scale = self.vehicle_scales.get(settings.get("vision_vehicle_model"), (1, 1, 1))
+        self.chosen_car = settings.get("vision_vehicle_model") or 'auto'
+        self.chosen_paint = own_paint(settings.get("vision_vehicle_color"))
+        self.chosen_scale = self.vehicle_scales.get(self.chosen_car, (1, 1, 1))
         self.show_world = settings.get("vision_osm_world") is not False
         self.settings_stamp = stamp
     except (OSError, ValueError, AttributeError, TypeError):
-      self.ego_scale = (1, 1, 1)
+      self.chosen_car, self.chosen_scale = 'auto', (1, 1, 1)
       self.settings_stamp = None
 
   @property
@@ -560,7 +569,18 @@ class RealityScene:
     if car_ok:
       speed, turn = sm["carState"].vEgo, turn_rate(sm["carState"].vEgo, sm["carState"].steeringAngleDeg)
     self.signal_seen = main_color(rows) or ('unknown' if hint else None)
-    self.signals, self.signal_hint, _ = self.signal_hold.update(now, rows, hint, planner, speed, turn)
+    rows, hint, lamp = self.signal_hold.update(now, rows, hint, planner, speed, turn)
+    path = None
+    if fresh(state, "modelV2", .5, now) and len(sm["modelV2"].position.x) > 1:
+      way = sm["modelV2"].position
+      def path(d):
+        return float(np.interp(d, way.x, way.y))
+    self.signals, self.signal_hint, shown, self.signal_distance = self.map_signal.update(now, speed if car_ok else 0., rows, hint, lamp, planner, path)
+    self.facts.update(now, speed if car_ok else 0., self.signal_distance, edges(sm['modelV2']) if fresh(state, 'modelV2', .5, now) else (None, None))
+    if lamp and shown is None:
+      self.signal_seen = None  # nothing but tail lamps and signs on a motorway
+    # One that the map keeps in its place comes nearer with every picture. That alone draws nothing anew
+    self.signals_key = tuple(row[2:] if self.signal_distance is not None and not isinstance(row[0], str) and row[2] == HEIGHT else row for row in self.signals)
 
   @guarded
   def draw(self, rect, state, model_only=False):
@@ -605,6 +625,9 @@ class RealityScene:
       lead = sm["radarState"].leadOne if radar_ok and self.stripes.on else None
       self.cause = (lead.dRel, -lead.yRel) if lead is not None and lead.status else None
       self.slot.update(lane_suggestion(state, now) if self.raised else None, dt)
+      seen = [(row.shown_d, row.shown_y) for row in self.steady.shown if row.opacity > .3]
+      car = sm["carState"] if car_ok and self.raised else None
+      self.zones.update(car is not None and car.leftBlindspot, car is not None and car.rightBlindspot, seen, dt)
     alone = self.park.fade == 1.  # nothing but our own car
     lamps = ego_lamps(sm["carState"] if car_ok else None)
     rear = rear_points(sm["carState"] if car_ok else None, sm["radarState"] if radar_ok else None, self.corners)
@@ -652,7 +675,10 @@ class RealityScene:
     if not model_only and self.vehicle_texture is None:
       from openpilot.system.ui.lib.application import gui_app
       self.vehicle_texture = gui_app.texture("vehicle_models/road_vehicles.png")
-    self.ego_art = EGO_ART.get(getattr(getattr(state, "CP", None), "carFingerprint", ""), 0)
+    fingerprint = getattr(getattr(state, "CP", None), "carFingerprint", "")
+    self.ego_art = EGO_ART.get(fingerprint, 0)
+    self.own_car = own_car(fingerprint, self.chosen_car) if self.raised else None
+    self.ego_scale = (self.solid.fit(self.own_car) if self.own_car else None) or self.chosen_scale
     objects, linked = self.objects, ()
     class_keys = ()
     if close_view:
@@ -694,9 +720,9 @@ class RealityScene:
     self.rainbow = bool(not model_only and car_ok and getattr(state, 'rainbow_path', False) and getattr(state, 'lat_active', False))
     self.steering = bool(car_ok and getattr(state, 'lat_active', False))
     guard = (self.real_shown, self.rainbow, self.steering, round(self.light.value, 1), len(self.signs), lift,
-             round(self.low, 2), round(self.above.way, 2), round(self.slot.level, 1), self.raised, tuple(self.spaces), model_only,
+             round(self.low, 2), round(self.above.way, 2), round(self.slot.level, 1), round(self.zones.level[-1], 1), round(self.zones.level[1], 1), self.raised, tuple(self.spaces), model_only,
              model_ok, radar_ok, car_ok, lamps, self.objects, class_keys, self.junction, self.cells,
-             self.surface_points, self.surface_bands, self.signals, self.signal_hint, self.ego_art,
+             self.surface_points, self.surface_bands, self.signals_key, self.signal_hint, self.ego_art, self.own_car, self.chosen_paint,
              self.ego_scale, self.zoom, rect.x, rect.y, rect.width, rect.height, state.started_frame, len(rear), bool(self.corners),
              len(beside), len(self.standing), lane_codes, self.paint, detailed)
     key = (sm.recv_frame["modelV2"] if model_ok else -1, sm.recv_frame["radarState"] if radar_ok else -1, rear, frame, setback)
@@ -751,6 +777,8 @@ class RealityScene:
         draw(rl.ffi.addressof(vertices, 0), len(vertices), color)
     if self.free and not model_only and not self.real_shown and not alone:
       self.draw_free(rect)
+    if self.raised and not model_only and not self.real_shown and not alone and not self.park.way and (self.facts.bridge or self.facts.zebras):
+      scene_facts.draw_ground(self.world_camera(rect, self.rendered_setback), self.facts, sm["modelV2"] if model_ok else None, self.light.value)
     if self.raised and (self.solids or self.own or self.solid_signals):
       camera_z, camera_height = self.chase_camera(rect, self.rendered_setback)
       to_screen = scene_models.screen(rect, camera_z, camera_height, self.horizon_of(rect),
@@ -761,6 +789,8 @@ class RealityScene:
         self.draw_parked(rect, area, camera_z, camera_height)
       else:
         self.solid.draw(to_screen, self.solids, self.own, self.solid_signals, self.light.value, camera_z)
+        if not model_only and not self.real_shown and self.over.part < .5:
+          self.draw_ahead(rect, to_screen, getattr(state, 'is_metric', True))
     if getattr(state, "device_scene_dim", False):
       rl.draw_rectangle_rec(area, tint(0x0B1815, alpha=66))
     if not close_view and (model_only or (self.named and not self.raised) or self.unplaced):
@@ -1214,6 +1244,8 @@ class RealityScene:
       actors = []
       if self.slot.value is not None and not real and car_ok:
         self.draw_slot(face, ahead, night)
+      if car_ok and not real:
+        self.draw_zones(face, ahead, near_z, model)
       if car_ok and now is not None:
         self.keep_apart(ego_z, size, width, length, now)
     actors = [row for row in actors if row[1] >= near_z]
@@ -1243,7 +1275,7 @@ class RealityScene:
       if raised:
         q = self.squeeze
         shape = size * width * (1 - q.slim), size * height, size * length * (1 - q.short)
-        self.own = (ego_z + q.along, self.ego_art, shape, v['vehicle_color'], lamps, q.side)
+        self.own = (ego_z + q.along, self.own_car, shape, v['vehicle_color'] if self.chosen_paint is None else self.chosen_paint, lamps, q.side)
       else:
         actors.append(('ego', ego_z, 0.0, None, 0.))
       if lamps[0] and not model_only and not raised:
@@ -1322,6 +1354,35 @@ class RealityScene:
       draw_signal_direction(faces, rect, v, SignalDirection('hud', .5, .17, *self.signal_hint), self.horizon)
     return faces
 
+  def draw_ahead(self, rect, to_screen, metric):
+    """One hint of the map at a time."""
+    if self.facts.hint is not None:
+      a, b, _, w = to_screen @ np.array([BESIDE, HEIGHT, STANDS, 1.])
+      if w > 0:
+        scene_facts.draw_hint(rect, a / w + rect.width * .035, b / w, self.facts.hint, self.font or rl.get_font_default(), metric, self.translate)
+    elif self.signal_distance is not None:
+      self.draw_signal_distance(rect, to_screen, metric)
+
+  def draw_signal_distance(self, rect, to_screen, metric):
+    """How far the next traffic light is, beside it or where it will come up. The three grey lamps say: only the place is known."""
+    from openpilot.system.ui.lib.text_measure import measure_text_cached
+    row = next((r for r in self.solid_signals if r[2] == HEIGHT), None)
+    z, x = row[:2] if row is not None else (STANDS, BESIDE)
+    a, b, _, w = to_screen @ np.array([x, HEIGHT, z, 1.])
+    if not w > 0:
+      return
+    text, size = told(self.signal_distance, metric), max(13, round(rect.height * .062))
+    font, tone = self.font or rl.get_font_default(), .9
+    width, pad = measure_text_cached(font, text, size).x, size * .5
+    lamps = 0. if row is not None else size * 1.7
+    high = size * 1.5
+    left = min(max(a / w + rect.width * .035, rect.x + rect.width * .3), rect.x + rect.width * .82 - width - lamps - 2 * pad)
+    top = max(rect.y + rect.height * .02, min(b / w - high / 2, rect.y + rect.height * .5))
+    rl.draw_rectangle_rounded(rl.Rectangle(left, top, width + lamps + 2 * pad, high), 1., 8, tint(0x33424F, alpha=round(255 * tone)))
+    for i in range(3 if lamps else 0):
+      rl.draw_circle_v(rl.Vector2(left + pad + size * (.2 + .46 * i), top + high / 2), size * .18, tint(0x8C9AA6))
+    rl.draw_text_ex(font, text, rl.Vector2(left + pad + lamps, top + (high - size) / 2), size, 0, rl.WHITE)
+
   def draw_free(self, rect):
     camera_z, _ = self.chase_camera(rect, self.rendered_setback)
     from openpilot.system.ui.lib.text_measure import measure_text_cached
@@ -1359,6 +1420,18 @@ class RealityScene:
       fade = min(1., (i + 1) / 2) * (1 - i / len(rows))
       face('lane', [(a, d + RADAR_TO_CAMERA, .01), (b, d + RADAR_TO_CAMERA, .01), (q, e + RADAR_TO_CAMERA, .01), (p, e + RADAR_TO_CAMERA, .01)],
            tint(color, alpha=int((52 + 24 * night) * fade * self.slot.level)))
+
+  def draw_zones(self, face, ahead, near_z, model):
+    """Somebody is in the blind spot, the car does not say where: the place is marked instead of a vehicle."""
+    for side, level in self.zones.level.items():
+      if level <= 0. or self.slot.value is not None and self.slot.value['side'] == ('left' if side < 0 else 'right'):
+        continue
+      place = lane(model, 'left' if side < 0 else 'right') if model is not None else None
+      x = sum(place(0.)) / 2 if place is not None else side * 3.4
+      z, amber = max(MIDDLE + RADAR_TO_CAMERA + ahead, near_z + 3.6), 0xFFB02E
+      for i, long in enumerate((3.4, 2.5, 1.6)):  # deeper towards the middle, without an outline of a vehicle
+        face('vehicle', [(x + a * .42 * long, z + b * long, .03) for a, b in ((-1, -.8), (-.7, -1), (.7, -1), (1, -.8), (1, .8), (.7, 1), (-.7, 1), (-1, .8))],
+             tint(amber, alpha=int((46 + 26 * i) * level)))
 
   def draw_slot(self, face, ahead, night):
     """Outline of a car where one has room."""
@@ -1536,6 +1609,7 @@ def draw_scene_instruments(rect, state, hud, *, pane=None, scene=None, **shown):
     state.scc_monitor_frame = state.started_frame
   data = driving_intent(state.sm, now, state.started_frame, scc_monitor=state.scc_monitor)
   data['suggestion'] = suggestion_text(lane_suggestion(state, now))
+  data['mapLimitKph'] = scene.facts.limit if scene is not None else None
   if scene is not None:
     shown.setdefault('night', scene.night)
     shown.setdefault('lead', lead_distance(state, now))

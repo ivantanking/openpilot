@@ -192,14 +192,25 @@ test('the rainbow path keeps its color while an answer is late', async () => {
 });
 
 test('the traffic light stays through late answers and comes nearer', async () => {
-  let now=1000,data={speedKph:36,signalLamp:'red',signalHeads:[[30,1,5,true,'red',.2],['bearing',.1,.1,true,'red',.2]],signalTtlMs:75};
+  let now=1000,data={speedKph:36,signalLamp:'red',signalHeads:[[30,1,5,true,'red',.2],['bearing',.1,.1,true,'red',.2]],signalTtlMs:75,signalDistance:30};
   const feed=createDrivingIntent(async()=>data?{ok:true,json:async()=>data}:{ok:false},()=>now);
   const poll=async()=>{feed.update(true);for(let i=0;i<4;i++)await nextTick();};
-  assert.deepEqual(feed.signals(),{signalHeads:[],signalHint:null,signalLamp:null});
+  assert.deepEqual(feed.signals(),{signalHeads:[],signalHint:null,signalLamp:null,signalDistance:null});
   await poll();data=null;now+=1000;await poll();
   assert.equal(feed.read(),null);
   assert.equal(feed.signals().signalLamp,'red');
   assert.deepEqual(feed.signals().signalHeads.map(row=>row[0]),[20,'bearing']);
+  assert.equal(feed.signals().signalDistance,20);
   now+=1600;assert.equal(feed.signals().signalLamp,null);
   data={signalLamp:null,signalHeads:[]};await poll();assert.equal(feed.signals().signalLamp,null);
+});
+
+test('a vehicle whose direction was wrong is replaced, not spun round',async()=>{
+  let now=1000,angle=0;
+  const feed=createDrivingIntent(async()=>({ok:true,json:async()=>({cornerTtlMs:900,headings:[[30,-3,angle,'frontRadar:1']]})}),()=>now);
+  const poll=async()=>{feed.update(true);for(let i=0;i<6;i++)await nextTick();};
+  await poll();now+=250;angle=.4;await poll();now+=60;
+  const small=feed.read().headings[0][2];assert.ok(small>0&&small<.4);
+  now+=250;angle=Math.PI;await poll();now+=20;
+  assert.equal(feed.read().headings[0][2],Math.PI);
 });

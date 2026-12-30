@@ -3,7 +3,7 @@
 <body class="night" data-panel="map">
 <div id="cab">
 <section id="mapPane" aria-label="地圖"></section>
-<section id="scenePane" aria-label="駕駛視覺" hidden></section>
+<section id="scenePane" aria-label="駕駛視覺" hidden><p id="signalAhead" hidden><svg viewBox="0 0 44 20" aria-hidden="true"><rect x="1" y="1" width="42" height="18" rx="9"/><circle cx="11" cy="10" r="5"/><circle cx="22" cy="10" r="5"/><circle cx="33" cy="10" r="5"/></svg><span></span></p><div id="roadAhead" hidden><p><svg viewBox="0 0 24 24" aria-hidden="true"><path/></svg><span></span></p><i id="exitLanes" hidden></i></div></section>
 <section id="cameraPane" aria-label="鏡頭" hidden><div id="cameraLive"></div><img id="cameraImage" alt="車機鏡頭即時影像" hidden><div class="cab-camera-note"><p id="cameraNotice" role="status"></p><button type="button" id="cameraEnable" hidden>開啟鏡頭影像</button></div>
 <nav id="cameraChoice" aria-label="影像選單"><button type="button" id="cameraBack"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 5l-7 7 7 7"/></svg>返回</button>
 <button type="button" data-camera="road"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 21 10 4m7 17L14 4m-2 1v3m0 3v3m0 3v3"/></svg>實況</button>
@@ -42,7 +42,7 @@
 </div>
 <section id="sheet" aria-label="功能面板" hidden><header><h2 id="sheetTitle"></h2><button type="button" id="sheetClose" aria-label="關閉">關閉</button></header>
 <div id="searchPanel" hidden></div>
-<div id="musicPanel" hidden></div>
+<div id="musicPanel" hidden><section id="nowPlaying" aria-label="播放中的音樂" hidden></section><div id="localMusic"></div></div>
 <div id="vehiclesPanel" hidden></div>
 <div id="tripsPanel" hidden><div class="cab-segments" id="tripTabs" role="tablist" aria-label="行程"><button type="button" role="tab" data-trip="week">本週</button><button type="button" role="tab" data-trip="clips">片段</button><button type="button" role="tab" data-trip="replay">行程回放</button><button type="button" role="tab" data-trip="parked">停車位置</button></div>
 <div data-trip-page="week"></div><div data-trip-page="clips" hidden></div><div data-trip-page="replay" hidden></div><div data-trip-page="parked" hidden></div></div>
@@ -55,6 +55,7 @@
 <div class="cab-segments" id="settingsTabs" role="tablist" aria-label="設定分類"><button type="button" role="tab" data-tab="device">車機</button><button type="button" role="tab" data-tab="cab">個人化</button><button type="button" role="tab" data-tab="car">車況</button><button type="button" role="tab" data-tab="all">全部設定</button></div>
 <div data-page="device"><div class="cab-device"><img id="deviceImage" alt="車機目前的畫面" hidden><p id="deviceNotice" role="status">車機畫面在行駛時顯示</p></div>
 <h3>車機顯示</h3><div class="cab-segments" id="deviceView" role="group" aria-label="車機顯示"><button type="button" data-view="0">動態 3D</button><button type="button" data-view="1">攝影機</button><button type="button" data-view="2">模型感知</button><button type="button" data-view="3">實景 3D</button></div><p id="deviceStatus" role="status">點一下切換，車機幾秒內更新</p>
+<h3>地圖資訊</h3><div class="cab-segments" id="mapSignals" role="group" aria-label="地圖資訊"><button type="button" data-fact="signals">紅綠燈</button><button type="button" data-fact="exits">出口</button><button type="button" data-fact="bridges">橋梁</button><button type="button" data-fact="notices">測速與平交道</button><button type="button" data-fact="crossings">斑馬線</button><button type="button" data-fact="limits">速限</button><button type="button" data-fact="places">車站學校醫院</button></div><p id="signalsStatus" role="status">亮的會顯示，點一下切換。地圖不完整，沒有提示不代表沒有</p>
 <h3>車機日夜配色</h3><div class="cab-segments" id="deviceLight" role="group" aria-label="車機日夜配色"><button type="button" data-light="0">自動</button><button type="button" data-light="1">白天</button><button type="button" data-light="2">夜晚</button></div><p id="lightStatus" role="status">自動會依車外亮度切換</p>
 <h3>行車畫面圖示大小</h3><div id="gpuIcon"></div></div>
 <div data-page="cab" hidden>
@@ -77,7 +78,8 @@
 <div class="cab-row"><span>實況行駛路徑<small>控制轉向時，顏色沿著路面往前流動</small></span><div class="cab-segments" id="pathColor" role="group" aria-label="實況行駛路徑"><button type="button" data-value="rainbow">彩虹</button><button type="button" data-value="plain">青綠</button></div></div>
 <div class="cab-row"><span>實況路面箭頭<small>快到轉彎時畫在車道上，只是顯示</small></span><div class="cab-segments" id="arrows" role="group" aria-label="實況路面箭頭"><button type="button" data-value="on">開</button><button type="button" data-value="off">關</button></div></div>
 <div class="cab-row"><span>實況角落的小地圖<small>點一下小地圖回到全畫面地圖</small></span><div class="cab-segments" id="cornerMap" role="group" aria-label="實況角落的小地圖"><button type="button" data-value="on">開</button><button type="button" data-value="off">關</button></div></div>
-<div class="cab-row"><span>實況也顯示卡片</span><div class="cab-segments" id="liveCards" role="group" aria-label="實況也顯示卡片"><button type="button" data-value="on">開</button><button type="button" data-value="off">關</button></div></div>
+<div class="cab-row"><span>實況小工具<small>溫度、連線、道路名稱等，選了就會出現在實況畫面</small></span><div class="cab-segments" id="liveChoice" role="group" aria-label="實況小工具"></div></div>
+<div class="cab-row"><span>排列實況小工具<small>停妥後可以拖曳，點一下換大小</small></span><button type="button" id="editLive">排列</button></div>
 <div class="cab-row"><span>實況畫質<small id="streamNote">原始直接使用行車錄影的影像，最清楚也最省車機；停頓時請選標準</small></span><div class="cab-segments" id="streamQuality" role="group" aria-label="實況畫質"><button type="button" data-value="360">順暢</button><button type="button" data-value="standard">標準</button><button type="button" data-value="720">高畫質</button><button type="button" data-value="source">原始</button></div></div>
 <div class="cab-row"><span>可同時觀看實況<small id="viewersNote">每多一台，車機負擔會增加</small></span><div class="cab-segments" id="viewers" role="group" aria-label="可同時觀看實況"><button type="button" data-value="1">1 台</button><button type="button" data-value="2">2 台</button><button type="button" data-value="3">3 台</button></div></div>
 <div class="cab-row"><span>語言</span><div class="cab-segments" id="language" role="group" aria-label="語言"><button type="button" data-value="auto">跟手機</button><button type="button" data-value="zh-tw">繁體中文</button><button type="button" data-value="en">English</button><button type="button" data-value="zh">简体中文</button><button type="button" data-value="ko">한국어</button></div></div>

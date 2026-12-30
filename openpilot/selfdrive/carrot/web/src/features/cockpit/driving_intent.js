@@ -1,4 +1,6 @@
 // One read-only feed for the cockpit's 3D preview and its embedded WebGL view.
+/** No vehicle turns this far between two pictures (rad): its direction was a mistake and is replaced at once. */
+export const FLIP = 1.3;
 export function createDrivingIntent(fetchStatus, now = () => performance.now()) {
   let pending = null, last = null, started = -Infinity, lights = null, flowing = {on: false, at: -Infinity};
   const turn = angle => Math.atan2(Math.sin(angle), Math.cos(angle));
@@ -7,7 +9,7 @@ export function createDrivingIntent(fetchStatus, now = () => performance.now()) 
     return (Array.isArray(sample?.data.headings) ? sample.data.headings : []).filter(row => Array.isArray(row) && row.slice(0, 3).every(Number.isFinite))
       .slice(0, 96).map(([x, y, angle, id]) => {
         const before = sample.before?.get(id);
-        return [x, y, before === undefined ? angle : turn(before + turn(angle - before) * Math.min(1, Math.max(0, age / 250))), id];
+        return [x, y, before === undefined || Math.abs(turn(angle - before)) > FLIP ? angle : turn(before + turn(angle - before) * Math.min(1, Math.max(0, age / 250))), id];
       });
   }
   function clear() {
@@ -54,11 +56,22 @@ export function createDrivingIntent(fetchStatus, now = () => performance.now()) 
   /** The traffic lights as the device keeps them. They stay through a late answer, the ones on the road come nearer meanwhile. */
   function signals() {
     const age = lights ? now() - lights.at : Infinity;
-    if (!(age >= 0 && age < 2500)) return {signalHeads: [], signalHint: null, signalLamp: null};
-    const {signalHeads, signalHint, signalLamp, speedKph} = lights.data, driven = Number.isFinite(speedKph) ? speedKph / 3.6 * age / 1000 : 0;
+    if (!(age >= 0 && age < 2500)) return {signalHeads: [], signalHint: null, signalLamp: null, signalDistance: null};
+    const {signalHeads, signalHint, signalLamp, signalDistance, speedKph} = lights.data, driven = Number.isFinite(speedKph) ? speedKph / 3.6 * age / 1000 : 0;
     return {signalHeads: (Array.isArray(signalHeads) ? signalHeads : []).filter(row => Array.isArray(row))
       .map(row => Number.isFinite(row[0]) ? [row[0] - driven, ...row.slice(1)] : row),
-      signalHint: signalHint ?? null, signalLamp: signalLamp ?? null};
+      signalHint: signalHint ?? null, signalLamp: signalLamp ?? null,
+      signalDistance: Number.isFinite(signalDistance) && signalDistance > driven ? signalDistance - driven : null};
+  }
+  /** What the map tells about our road, moved on in the same way. */
+  function facts() {
+    const age = lights ? now() - lights.at : Infinity, row = lights?.data?.mapFacts;
+    if (!(age >= 0 && age < 2500) || !row || typeof row !== 'object') return null;
+    const driven = Number.isFinite(lights.data.speedKph) ? lights.data.speedKph / 3.6 * age / 1000 : 0, {hint, bridge, zebras, limit, sides} = row;
+    return {limit: Number.isFinite(limit) ? limit : null, sides: Array.isArray(sides) ? sides : [],
+      hint: hint && Number.isFinite(hint.distance) ? {...hint, distance: Math.max(0, hint.distance - driven)} : null,
+      zebras: (Array.isArray(zebras) ? zebras : []).filter(Number.isFinite).map(z => z - driven),
+      bridge: Array.isArray(bridge) && bridge.length === 5 && bridge.every(Number.isFinite) ? [bridge[0] - driven, bridge[1] - driven, ...bridge.slice(2)] : null};
   }
   /** Painted parking spaces of the device, moved on with our own speed between two answers. */
   function spaces() {
@@ -69,7 +82,7 @@ export function createDrivingIntent(fetchStatus, now = () => performance.now()) 
       .map(([id, corners, state, vehicle]) => ({id, state: ['marked', 'taken', 'nearest', 'free'][state] || 'marked',
         ...(typeof vehicle?.[0] === 'string' && Number.isFinite(vehicle[1]) ? {vehicle: {kind: vehicle[0], heading: vehicle[1]}} : {}), corners: corners.map(([x, y]) => [x - driven, y])}));
   }
-  return {update, read, clear, rainbow, signals, spaces};
+  return {update, read, clear, rainbow, signals, spaces, facts};
 }
 
 export function intentText(data, showSignals=true) {

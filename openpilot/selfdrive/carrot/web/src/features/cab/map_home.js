@@ -3,6 +3,7 @@ import * as T from 'three';
 import {createOsmWorld,outdoorColors,roadStrip} from '../drive/contents/vision/hud/osm_world.js';
 import {routeAhead} from './route.js';
 import {displayX} from '../cockpit/spacing.js';
+import {createClusterBody} from '../cockpit/cluster_body.js';
 import {createFader} from '../cockpit/fade_materials.js';
 
 const rgb=color=>new T.Color(color).toArray();
@@ -19,6 +20,7 @@ export function mapCamera(width,height,{zoom=1,speed=0,yaw=0}={}){
   return {position:[-range*Math.cos(pitch)*Math.cos(yaw),range*Math.cos(pitch)*Math.sin(yaw),range*Math.sin(pitch)],fov:portrait?52:38,range};
 }
 
+const HEAVY=60000,SLOW=.045; // triangles and s per picture: a slow screen keeps the simple shape of a large model
 const SCALE=1.45,EGO_SCALE=1.65; // on the map, larger than life
 const BODY={car:[4.6,1.9,1.45],van:[5.1,2,2],truck:[8.2,2.5,3],bus:[10.5,2.55,3.1],motorcycle:[2.1,.75,1.35],bicycle:[1.8,.6,1.3],person:[.6,.6,1.7]};
 export function vehicleBody(kind){return BODY[kind]?kind:'car';}
@@ -41,9 +43,13 @@ function mesh(kind){
   return g;
 }
 
+// Metro, train, plane, school, cross
+const PLACE_MARKS={subway:'M6 4h12v12H6zM6 10h12M9 13v.1M15 13v.1M8 16l-3 5M16 16l3 5',train:'M7 3h10l2 6v8H5V9zM5 10h14M9 14v.1M15 14v.1M8 17l-3 4M16 17l3 4',airport:'M12 2v20M12 8L2 14M12 8l10 6M12 18l-4 3M12 18l4 3',school:'M2 9l10-5 10 5-10 5zM6 11v6q6 4 12 0v-6M22 9v7',hospital:'M12 4v16M4 12h16'};
 export function createMapHome(doc,target,{coast=null,rendererFactory=options=>new T.WebGLRenderer(options)}={}){
   const canvas=doc.createElement('canvas');canvas.className='cab-map';canvas.setAttribute('aria-label','地圖');
   const tags=doc.createElement('div');tags.className='cab-street-names';tags.setAttribute('aria-hidden','true');
+  const posts=doc.createElement('div');posts.className='cab-signals';posts.setAttribute('aria-hidden','true');let lights=[];
+  const spots=doc.createElement('div');spots.className='cab-places';spots.setAttribute('aria-hidden','true');let places=[];
   let renderer=null,failed=false;
   const world=createOsmWorld(target,{radius:620,rebuild:140,haze:[430,640],names:true,coast,rough:true,colors:mapColors,storey:1.9});
   const camera=new T.PerspectiveCamera(38,1,2,1400),traffic=new T.Group();traffic.scale.y=-1;world.scene.add(traffic);
@@ -58,6 +64,16 @@ export function createMapHome(doc,target,{coast=null,rendererFactory=options=>ne
   });
   let route=[],routeKey='',routeAt=-Infinity,drawn='',zoom=1,yaw=0,turnAt=-Infinity,last=0,labelAt=0,eased=null;
 
+  const showroom=createClusterBody();let own=null,pace=.016,plain=false;
+  /** Our own car as in the driving view. The simple shape stays until its model is here, and where the model is too much for the screen. */
+  function dressOwn(group,car,dt,at){
+    const surface=car?.surface||null,{body,lamps,dark}=group.userData;
+    const heavy=surface&&surface.data.byteLength/30>HEAVY;
+    if(heavy&&own&&dt>0&&dt<.25){pace+=(dt-pace)*.02;if(pace>SLOW)plain=true;}
+    const next=surface&&!(heavy&&plain)?showroom.update(surface,car.skin,car.lamps||{},camera.position,null,{speed:car.speed},at):null;
+    if(next!==own){if(own)group.remove(own);own=next;if(own){own.frustumCulled=false;group.add(own);}}
+    body.visible=!own;if(own){for(const l of lamps)l.visible=false;dark.scale.set(5.1,2.3,1);}
+  }
   function node(){
     const found=pool.pop();if(found)return found;
     const group=new T.Group(),body=new T.Mesh(),dark=new T.Mesh(plane,shadow),l=new T.Mesh(lampBox,lamp),r=new T.Mesh(lampBox,lamp);
@@ -122,17 +138,55 @@ export function createMapHome(doc,target,{coast=null,rendererFactory=options=>ne
     [...tags.children].forEach((tag,i)=>{
       const row=shown[i];tag.hidden=!row;if(!row)return;
       if(tag.textContent!==row[0])tag.textContent=row[0];
-      tag.style.transform=`translate(-50%,-50%) translate(${row[1].toFixed(0)}px,${row[2].toFixed(0)}px)`;
+      tag.style.transform=`translate(-50%,-50%) translate(${row[1].toFixed(0)}px,${row[2].toFixed(0)}px)`;if(tag.dataset){tag.dataset.x=row[1].toFixed(0);tag.dataset.y=row[2].toFixed(0);}
     });
   }
-  return {canvas,tags,
+  /** Where traffic lights stand. The map does not know their color. */
+  function signals(width,height,keep){
+    const shown=[];
+    for(const [lat,lon] of world.built?lights:[]){
+      if(shown.length>=12)break;
+      const at=world.local(lat,lon);world.map.localToWorld(spot.set(at[0],at[1],6)).project(camera);
+      if(spot.z>1||spot.z<-1)continue;
+      const x=(spot.x+1)/2*width,y=(1-spot.y)/2*height;
+      if(x<keep.left+20||x>width-keep.right-20||y<keep.top+10||y>height-keep.bottom-10||shown.some(s=>Math.abs(s[0]-x)<50&&Math.abs(s[1]-y)<26))continue;
+      shown.push([x,y,clamp(1.25-spot.z*.4,.6,1)]);
+    }
+    while(posts.children.length<shown.length){
+      const NS='http://www.w3.org/2000/svg',svg=doc.createElementNS(NS,'svg'),add=(tag,values)=>{const n=doc.createElementNS(NS,tag);for(const [k,v] of Object.entries(values))n.setAttribute(k,v);svg.append(n);};
+      svg.setAttribute('viewBox','0 0 44 20');add('rect',{x:1,y:1,width:42,height:18,rx:9});for(const cx of [11,22,33])add('circle',{cx,cy:10,r:5});posts.append(svg);
+    }
+    [...posts.children].forEach((n,i)=>{const s=shown[i];n.style.display=s?'':'none';if(s)n.style.transform=`translate(-50%,-50%) translate(${s[0].toFixed(0)}px,${s[1].toFixed(0)}px)`;});
+  }
+  /** Stations, schools and so on. They keep away from the names and our own way. */
+  function marks(width,height,keep){
+    const shown=[],taken=[...tags.children].filter(t=>!t.hidden&&t.dataset?.x).map(t=>[+t.dataset.x,+t.dataset.y,t.textContent.length*9+34]);
+    for(const [lat,lon,kind] of world.built?places:[]){
+      if(shown.length>=6)break;
+      if(!Object.hasOwn(PLACE_MARKS,kind))continue;
+      const at=world.local(lat,lon);world.map.localToWorld(spot.set(at[0],at[1],12)).project(camera);
+      if(spot.z>1||spot.z<-1)continue;
+      const x=(spot.x+1)/2*width,y=(1-spot.y)/2*height;
+      if(x<keep.left+24||x>width-keep.right-24||y<keep.top+24||y>height-keep.bottom-24||Math.abs(x-width*keep.x)<46||taken.some(t=>Math.abs(t[0]-x)<t[2]&&Math.abs(t[1]-y)<40)||shown.some(s=>Math.hypot(s[0]-x,s[1]-y)<70))continue;
+      shown.push([x,y,kind]);
+    }
+    while(spots.children.length<shown.length)spots.append(doc.createElement('span'));
+    [...spots.children].forEach((n,i)=>{const s=shown[i];n.style.display=s?'':'none';if(!s)return;
+      if(n.dataset.kind!==s[2]){n.dataset.kind=s[2];n.innerHTML=`<svg viewBox="0 0 24 24"><path d="${PLACE_MARKS[s[2]]}"/></svg>`;}
+      n.style.transform=`translate(-50%,-50%) translate(${s[0].toFixed(0)}px,${s[1].toFixed(0)}px)`;});
+  }
+  return {canvas,tags,posts,spots,
+    /** [[latitude, longitude, kind]] nearest first */
+    setPlaces(list){places=Array.isArray(list)?list.filter(p=>Array.isArray(p)&&Number.isFinite(p[0])&&Number.isFinite(p[1])).slice(0,24):[];},
+    /** [[latitude, longitude]] nearest first */
+    setSignals(list){lights=Array.isArray(list)?list.filter(p=>Array.isArray(p)&&p.every(Number.isFinite)).slice(0,80):[];},
     setRoute(coordinates,id=''){const key=id+':'+coordinates.length;if(key!==routeKey){route=coordinates;routeKey=key;routeAt=-Infinity;}},
     zoomBy(factor){zoom=clamp(zoom*factor,VIEWS.min,VIEWS.max);},
     turnBy(angle,now){yaw=Math.atan2(Math.sin(yaw+angle),Math.cos(yaw+angle));turnAt=now;},
     recentre(){zoom=1;yaw=0;turnAt=-Infinity;},
     get moved(){return zoom!==1||yaw!==0;},
     /** place: where the car is on the screen, 0 to 1. keep: pixels covered at the edges. Returns whether there is a map. */
-    render(now,{width,height,ratio=1,tracks=[],model=null,night=false,speed=0,lead=null,brake=false,place={x:.5,y:.66},keep={left:0,right:0,top:0,bottom:0}}){
+    render(now,{width,height,ratio=1,tracks=[],model=null,night=false,speed=0,lead=null,brake=false,car=null,place={x:.5,y:.66},keep={left:0,right:0,top:0,bottom:0}}){
       if(failed||!(width>0)||!(height>0))return false;
       if(!renderer){
         try{renderer=rendererFactory({canvas,antialias:ratio<2,powerPreference:'low-power'});renderer.outputColorSpace=T.SRGBColorSpace;}
@@ -148,19 +202,21 @@ export function createMapHome(doc,target,{coast=null,rendererFactory=options=>ne
       camera.fov=eased.fov;camera.aspect=width/height;camera.position.set(...eased.position);camera.up.set(0,0,1);camera.lookAt(0,0,0);
       camera.setViewOffset(width,height,(.5-place.x)*width,(.5-place.y)*height,width,height);camera.updateProjectionMatrix();camera.updateMatrixWorld();
       if(!nodes.has('ego')){const n=node();nodes.set('ego',n);traffic.add(n);}
-      const ego=nodes.get('ego');dress(ego,'car',paints.ego,brake);ego.scale.setScalar(EGO_SCALE);
+      const ego=nodes.get('ego');dress(ego,'car',paints.ego,brake);ego.scale.setScalar(EGO_SCALE);dressOwn(ego,car,dt,now);
       vehicles(tracks,dt,{night,lead});
       traffic.visible=ready;
-      if(ready){ribbon(now);world.scene.updateMatrixWorld();names(now,width,height,{...keep,...place});}
-      else for(const tag of tags.children)tag.hidden=true;
+      if(ready){ribbon(now);world.scene.updateMatrixWorld();names(now,width,height,{...keep,...place});signals(width,height,keep);marks(width,height,{...keep,...place});}
+      else{for(const n of spots.children)n.style.display='none';for(const tag of tags.children)tag.hidden=true;for(const n of posts.children)n.style.display='none';}
       renderer.render(world.scene,camera);
       return ready;
     },
     get coasting(){return world.coasting;},
     get rough(){return world.rough;},
-    snapshot:()=>({...world.snapshot(),vehicles:nodes.size-1,route:lines[0].visible,names:[...tags.children].filter(t=>!t.hidden).map(t=>t.textContent)}),
+    /** Name of the road below us, '' when the map does not tell. */
+    get road(){return world.road;},
+    snapshot:()=>({own:!!own,...world.snapshot(),vehicles:nodes.size-1,route:lines[0].visible,names:[...tags.children].filter(t=>!t.hidden).map(t=>t.textContent)}),
     dispose(){
-      fader.dispose();world.dispose();renderer?.dispose();renderer=null;failed=true;
+      fader.dispose();showroom.dispose();world.dispose();renderer?.dispose();renderer=null;failed=true;
       for(const g of geometries.values())g.dispose();for(const m of [...Object.values(paints),lamp,shadow])m.dispose();plane.dispose();lampBox.dispose();
       for(const line of lines){line.geometry.dispose();line.material.dispose();}
     },

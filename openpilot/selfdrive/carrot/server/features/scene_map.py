@@ -20,9 +20,11 @@ from aiohttp import web
 
 from openpilot.selfdrive.navigation import courtesy
 from openpilot.selfdrive.navigation.last_place import MapPose, snapshot
+from openpilot.selfdrive.navigation.road_facts import RoadFacts
+from openpilot.selfdrive.navigation.road_signals import RoadSignals, switched_off
 from openpilot.selfdrive.navigation.scene_pose import SERVICES
 from openpilot.selfdrive.navigation.scene_world import ZOOM, installed, kept
-from ..config import CARROT_DATA_DIR
+from ..config import CARROT_DATA_DIR, CARROT_WEB_SETTINGS_PATH
 
 TILE_URL = os.getenv('CARROT_VECTOR_TILE_URL', 'https://vector.openstreetmap.org/shortbread_v1/{z}/{x}/{y}.mvt')
 HEADERS = {'User-Agent': 'CarrotPilot-Cockpit/1.0 (in-car scene map)'}
@@ -166,9 +168,26 @@ def register(app, directory=None, reader=None):
     return web.Response(body=data, content_type='application/vnd.mapbox-vector-tile',
                         headers={'Cache-Control': 'private, max-age=604800', 'Content-Encoding': 'gzip'})
 
+  sources = {}
+
+  def marks():
+    place, off = snapshot(reader.read(), time.monotonic()), switched_off(CARROT_WEB_SETTINGS_PATH)
+    result = {}
+    for name, make in (('signals', RoadSignals), ('places', RoadFacts)):
+      result[name] = []
+      if place is not None and f'vision_map_{name}' not in off:
+        if name not in sources:
+          sources[name] = make()
+        result[name] = sources[name].around(place['lat'], place['lon'], 700.)
+    return result
+
+  async def signal_places(_request):
+    return web.json_response({'ok': True, **await asyncio.to_thread(marks)}, headers={'Cache-Control': 'no-store'})
+
   async def cases(_request):
     return web.json_response({'ok': True, 'cases': courtesy.read()}, headers={'Cache-Control': 'no-store'})
 
   app.router.add_get('/api/courtesy', cases)
+  app.router.add_get('/api/navigation/scene/signals', signal_places)
   app.router.add_get('/api/navigation/scene', pose)
   app.router.add_get('/api/navigation/scene/tiles/{x:\\d{1,5}}/{y:\\d{1,5}}.pbf', tile)
