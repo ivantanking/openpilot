@@ -27,6 +27,8 @@ C3X 連線中斷|C3X disconnected|C3X 连接中断|C3X 연결 끊김
 隧道中|In a tunnel|隧道中|터널
 GPS 訊號中斷|No GPS signal|GPS 信号中断|GPS 신호 없음
 等待 GPS 定位|Waiting for GPS|等待 GPS 定位|GPS 대기 중
+上次停車位置|Last parked place|上次停车位置|마지막 주차 위치
+起步後校正方向|Direction after moving off|起步后校正方向|출발 후 방향 보정
 等待車機連線|Waiting for the device|等待车机连接|장치 연결 대기 중
 返回|Back|返回|뒤로
 廣角|Wide|广角|광각
@@ -43,6 +45,10 @@ GPS 訊號中斷|No GPS signal|GPS 信号中断|GPS 신호 없음
 轉向控制中|Steering active|转向控制中|조향 제어 중
 車速控制中|Speed active|车速控制中|속도 제어 중
 左側有車|Vehicle on the left|左侧有车|왼쪽에 차량
+左側有空位|Room on the left|左侧有空位|왼쪽에 공간 있음
+右側有空位|Room on the right|右侧有空位|오른쪽에 공간 있음
+確認後打左方向燈|Check, then signal left|确认后打左转向灯|확인 후 왼쪽 깜빡이
+確認後打右方向燈|Check, then signal right|确认后打右转向灯|확인 후 오른쪽 깜빡이
 右側有車|Vehicle on the right|右侧有车|오른쪽에 차량
 關閉|Close|关闭|닫기
 開|On|开|켬

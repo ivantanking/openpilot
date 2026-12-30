@@ -3,6 +3,7 @@ import * as T from 'three';
 import {createOsmWorld,outdoorColors,roadStrip} from '../drive/contents/vision/hud/osm_world.js';
 import {routeAhead} from './route.js';
 import {displayX} from '../cockpit/spacing.js';
+import {createFader} from '../cockpit/fade_materials.js';
 
 const rgb=color=>new T.Color(color).toArray();
 const DAY={sky:'#dce8ee',ground:'#e6ebee',field:'#dfe7d6',green:'#c9dfc6',water:'#9cc3dc',plaza:'#dfe5e9',curb:'#b9c7d0',road:'#ffffff',rail:'#c9c2ba',wall:'#e6ecf0',roof:'#ffffff'};
@@ -44,11 +45,11 @@ export function createMapHome(doc,target,{coast=null,rendererFactory=options=>ne
   const canvas=doc.createElement('canvas');canvas.className='cab-map';canvas.setAttribute('aria-label','地圖');
   const tags=doc.createElement('div');tags.className='cab-street-names';tags.setAttribute('aria-hidden','true');
   let renderer=null,failed=false;
-  const world=createOsmWorld(target,{radius:620,rebuild:140,haze:[430,640],names:true,coast,colors:mapColors,storey:1.9});
+  const world=createOsmWorld(target,{radius:620,rebuild:140,haze:[430,640],names:true,coast,rough:true,colors:mapColors,storey:1.9});
   const camera=new T.PerspectiveCamera(38,1,2,1400),traffic=new T.Group();traffic.scale.y=-1;world.scene.add(traffic);
-  const geometries=new Map(),nodes=new Map(),pool=[];
+  const geometries=new Map(),nodes=new Map(),pool=[],fader=createFader();
   const material=color=>new T.MeshBasicMaterial({color,vertexColors:true,side:T.DoubleSide});
-  const paints={ego:material('#ffffff'),lead:material('#5de0b0'),day:material('#5f7385'),night:material('#a9bac8'),soft:material('#cb99f3')};
+  const paints={ego:material('#ffffff'),lead:material('#5de0b0'),day:material('#5f7385'),night:material('#a9bac8'),dayStill:material('#8f9ca7'),nightStill:material('#6b7882'),soft:material('#cb99f3')};
   const lamp=new T.MeshBasicMaterial({color:'#ff4038'}),shadow=new T.MeshBasicMaterial({color:'#000',transparent:true,opacity:.22,depthWrite:false});
   const plane=new T.PlaneGeometry(1,1),lampBox=new T.BoxGeometry(.1,.42,.16);
   const lines=[['#0b57b0',4.4,-1.9],['#2f97ff',3.2,-1.8]].map(([color,half,order])=>{
@@ -76,15 +77,19 @@ export function createMapHome(doc,target,{coast=null,rendererFactory=options=>ne
       let n=nodes.get(id);
       const x=displayX(o.x,kind,{ego:EGO_SCALE,other:SCALE}),heading=Number.isFinite(o.heading)?o.heading:0;
       if(!n){n=node();n.position.set(x,o.y,0);n.rotation.z=heading;nodes.set(id,n);traffic.add(n);}
+      fader.restore(n);
       const k=1-Math.exp(-dt/.16);
       if(Math.hypot(n.position.x-x,n.position.y-o.y)>8)n.position.set(x,o.y,0);
       else{n.position.x+=(x-n.position.x)*k;n.position.y+=(o.y-n.position.y)*k;}
       n.rotation.z+=Math.atan2(Math.sin(heading-n.rotation.z),Math.cos(heading-n.rotation.z))*k;
-      dress(n,kind,(id===lead||o.sourceId===lead&&lead!==null)?paints.lead:['motorcycle','bicycle','person'].includes(kind)?paints.soft:night?paints.night:paints.day,false);
+      // The car we follow keeps its color until it is gone
+      const led=n.userData.led=id===lead||o.sourceId===lead&&lead!==null||o.lost===true&&n.userData.led===true;
+      dress(n,kind,led?paints.lead:['motorcycle','bicycle','person'].includes(kind)?paints.soft:o.still>.5||o.parked?night?paints.nightStill:paints.dayStill:night?paints.night:paints.day,false);
       // Slightly larger than life, a car would be a few pixels from up here
       n.scale.setScalar(SCALE);
+      fader.apply(n,o.opacity);
     }
-    for(const [id,n] of nodes)if(!seen.has(id)&&id!=='ego'){traffic.remove(n);nodes.delete(id);if(pool.length<24)pool.push(n);}
+    for(const [id,n] of nodes)if(!seen.has(id)&&id!=='ego'){fader.restore(n);n.userData.led=false;traffic.remove(n);nodes.delete(id);if(pool.length<24)pool.push(n);}
   }
   function ribbon(now){
     const built=world.built,here=world.here,key=built?routeKey+'|'+built.lat+'|'+built.lon:'';
@@ -152,9 +157,10 @@ export function createMapHome(doc,target,{coast=null,rendererFactory=options=>ne
       return ready;
     },
     get coasting(){return world.coasting;},
+    get rough(){return world.rough;},
     snapshot:()=>({...world.snapshot(),vehicles:nodes.size-1,route:lines[0].visible,names:[...tags.children].filter(t=>!t.hidden).map(t=>t.textContent)}),
     dispose(){
-      world.dispose();renderer?.dispose();renderer=null;failed=true;
+      fader.dispose();world.dispose();renderer?.dispose();renderer=null;failed=true;
       for(const g of geometries.values())g.dispose();for(const m of [...Object.values(paints),lamp,shadow])m.dispose();plane.dispose();lampBox.dispose();
       for(const line of lines){line.geometry.dispose();line.material.dispose();}
     },

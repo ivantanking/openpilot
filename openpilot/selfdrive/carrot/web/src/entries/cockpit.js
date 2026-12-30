@@ -19,7 +19,7 @@ import {signalIndicators} from '../features/drive/contents/vision/hud/traffic_si
 import {createTunnelMotion} from '../features/cockpit/tunnel.js';
 import {createLaneChangePath} from '../features/drive/contents/vision/lane_change_path.js';
 import {cockpitTraffic} from '../features/cockpit/traffic.js';
-import {createSteadyTracks} from '../features/cockpit/steady_tracks.js';
+import {createSteadyTracks,fading} from '../features/cockpit/steady_tracks.js';
 import {parkVehicles} from '../features/cockpit/parked.js';
 import {trackingReport} from '../features/drive/contents/vision/hud/perception_scene.js';
 import {combineParking,vehicleParkingSource} from '../features/drive/contents/vision/hud/vehicle_parking.js';
@@ -42,6 +42,7 @@ let paused=false;
 const sceneActivity=createCockpitSceneActivity();
 const kiaRenderer=createKiaRenderer(document);
 const rearFraming=createRearFraming(),steadyTracks=createSteadyTracks();
+let fadeTimer=null;
 // Let the selected model and essential page bootstrap go first.
 window.addEventListener('load',()=>{void preloadShowroom();},{once:true});
 let preview3d=null,previewOwner=null;
@@ -713,7 +714,16 @@ function displayIntent() {
   // null is the planner withdrawing that field, including an invalid road sign.
   return {...compactInstruments(state, performance.now()), ...drivingIntent.read(), rainbow: drivingIntent.rainbow()};
 }
+// The car's own cameras cover the cockpit for a while. The connection stays open for that long, everything else rests.
+const AWAY=180000;let leaving=null;
+function rest(){
+  const w=coreWindow();
+  if(w?.CarrotCockpitSharedServices && !w.CarrotVisionReplay?.isActive?.() && w.CarrotVisionReplay?.status?.()?.active!==true) w.CarrotVisionRaw?.clearState?.();
+  drivingOnDevice=false;mirrorRequested=false;drivingIntent.clear();kiaRenderer.pause();preview3d?.pause();sceneActivity.release();
+  leaving??=setTimeout(()=>{leaving=null;if(paused||document.hidden)disconnect();},AWAY);
+}
 function disconnect(){
+  clearTimeout(leaving);leaving=null;
   const w=coreWindow();
   if(w?.CarrotCockpitSharedServices && !w.CarrotVisionReplay?.isActive?.() && w.CarrotVisionReplay?.status?.()?.active!==true) w.CarrotVisionRaw?.clearState?.();
   drivingOnDevice=false;mirrorRequested=false;drivingIntent.clear();kiaRenderer.pause();preview3d?.pause();sceneActivity.release();epoch++;clearTimeout(retry);retry=null;guard?.stop();guard=null;const old=socket;socket=null;if(old){old.onclose=null;old.onerror=null;old.onmessage=null;try{old.close();}catch{}}state.clear();}
@@ -722,8 +732,8 @@ function connect(){
   let ws;try{ws=new WebSocket(`${location.protocol==='https:'?'wss':'ws'}://${location.host}/ws/compact_state?services=${SERVICES.join(',')}`);}catch{scheduleReconnect('connect-failed');return;}
   socket=ws;ws.binaryType='arraybuffer';const opened=performance.now();
   function lost(reason){if(socket!==ws||token!==epoch)return;disconnect();scheduleReconnect(reason);}
-  guard=window.CarrotCompactConnection.watch(ws,lost,{active:()=>socket===ws&&token===epoch&&!paused&&!document.hidden});
-  ws.onmessage=e=>{if(socket!==ws||token!==epoch||paused||document.hidden)return;try{
+  guard=window.CarrotCompactConnection.watch(ws,lost,{active:()=>socket===ws&&token===epoch});
+  ws.onmessage=e=>{if(socket!==ws||token!==epoch)return;if(paused||document.hidden){guard.received();return;}try{
     if(typeof e.data==='string'){const hello=JSON.parse(e.data);if(hello.type==='pong')return;if(hello.mode!=='carrot-state-v1')throw Error('protocol');guard.received();transportPhase='connected';return;}
     if(e.data.byteLength>1024*1024)throw Error('size');
     const frames = window.CarrotVisionCompact.decodeFrames(e.data).filter(frame=>state.accept(frame));
@@ -744,12 +754,13 @@ function scheduleReconnect(reason){
 function reconnect(){disconnect();failures=0;if(!paused&&!document.hidden)connect();}
 function resumeDisplay(){
   if(paused||document.hidden)return;
+  clearTimeout(leaving);leaving=null;
+  if(socket?.readyState>1)disconnect();
   connect();
   render();
 }
 document.addEventListener('visibilitychange',()=>{
-  disconnect();
-  if(document.hidden)kiaRenderer.suspend();
+  if(document.hidden){rest();kiaRenderer.suspend();}
   else resumeDisplay();
 });
 window.addEventListener('pagehide',()=>{cancelLiveEntry();livePanel.stop();disconnect();});window.addEventListener('pageshow',resumeDisplay);window.addEventListener('online',reconnect);
@@ -920,6 +931,8 @@ function render(){
   c.hidden=rendered;
   if(!rendered)drawDrivingScene(ctx,r.width,r.height,preview,{camera:previewCamera,night,drawEgo:(context,project)=>drawCockpitVehicle(context,project,{skin,lamps}),text:(k,f)=>({scene_kind_person:'行人',scene_kind_motorcycle:'機車',scene_kind_bicycle:'自行車',scene_kind_bus:'公車',scene_kind_truck:'貨車'})[k]||f});
   if(camera)vehicleParking.drawn(observed,preview);
+  // The data comes ten times a second, twice as many pictures make a vehicle fade smoothly
+  if(fadeTimer===null&&fading(preview.tracks))fadeTimer=setTimeout(()=>{fadeTimer=null;render();},50);
 }
 async function modeRead(){try{const r=await fetch('/api/params_bulk?names=MyDrivingMode,MyDrivingModeAuto',{cache:'no-store'});if(!r.ok)throw Error();const d=await r.json();currentMode=Number(d.values?.MyDrivingMode);document.querySelectorAll('[data-mode]').forEach(b=>b.classList.toggle('current',Number(b.dataset.mode)===currentMode));$('profileStatus').textContent=Number(d.values?.MyDrivingModeAuto)>0?'自動駕駛模式目前開啟，實際模式可能依路況切換。':'選擇後會先確認；此處只在停車 P 檔開放修改。';}catch{$('profileStatus').textContent='無法讀取模式，請確認車機連線。';currentMode=null;}}
 let pendingMode=null;
@@ -938,7 +951,7 @@ $('modeApply').onclick=async()=>{
   try{const r=await fetch('/api/param_set',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({name:'MyDrivingMode',value:mode,source:'cockpit'})});if(!r.ok)throw Error();await modeRead();$('profileStatus').textContent=currentMode===mode?`已確認儲存：${MODES[mode]}`:'設定結果不一致，請到控制與設定確認。';}
   catch{$('profileStatus').textContent='結果未確認；不會自動重送，請到控制與設定查看。';}finally{busy=false;document.querySelectorAll('[data-mode]').forEach(x=>x.disabled=false);}
 };
-window.CarrotCockpit={layoutVersion,back(){const dialog=document.activeElement?.closest?.('dialog[open]') || document.querySelector('dialog[open]');if(dialog){dialog.close();return true;}if(panes().map&&nav.contentDocument?.body.classList.contains('search-open')){if(!navKeys?.back())closeNavigationSearch(true);return true;}if(view!=='navigation'&&closeEmbeddedDialog(coreWindow()))return true;if(view==='setting'&&backInSettings(coreWindow()))return true;if(view==='vision'&&document.body.classList.contains('advanced-vision')){advancedVision(false);return true;}if(!['vision','navigation'].includes(view)){panel(primary);return true;}if(liveEntry!==null){cancelLiveEntry();return true;}if(document.body.dataset.liveFull==='true'){setLiveFull(false);return true;}if(livePanel.active()){exitLive();return true;}if(expanded){restoreHome();return true;}return false;},pause(){if(paused)return;cancelLiveEntry();livePanel.select(false);paused=true;updateCamera('');syncPanes();disconnect();kiaRenderer.suspend();selectCore('setting');},resume(){paused=false;syncPanes();selectCore(visibleCore());resumeDisplay();}};
+window.CarrotCockpit={layoutVersion,back(){const dialog=document.activeElement?.closest?.('dialog[open]') || document.querySelector('dialog[open]');if(dialog){dialog.close();return true;}if(panes().map&&nav.contentDocument?.body.classList.contains('search-open')){if(!navKeys?.back())closeNavigationSearch(true);return true;}if(view!=='navigation'&&closeEmbeddedDialog(coreWindow()))return true;if(view==='setting'&&backInSettings(coreWindow()))return true;if(view==='vision'&&document.body.classList.contains('advanced-vision')){advancedVision(false);return true;}if(!['vision','navigation'].includes(view)){panel(primary);return true;}if(liveEntry!==null){cancelLiveEntry();return true;}if(document.body.dataset.liveFull==='true'){setLiveFull(false);return true;}if(livePanel.active()){exitLive();return true;}if(expanded){restoreHome();return true;}return false;},pause(){if(paused)return;cancelLiveEntry();livePanel.select(false);paused=true;updateCamera('');syncPanes();rest();kiaRenderer.suspend();selectCore('setting');},resume(){paused=false;syncPanes();selectCore(visibleCore());resumeDisplay();}};
 const vehicleParking=vehicleParkingSource(window);
 const updateClock=()=>{$('clock').textContent=cockpitClock();};updateClock();setInterval(updateClock,1000);document.addEventListener('visibilitychange',updateClock);
 panel(view);connect();setInterval(()=>{if(!paused)render();},100);render();

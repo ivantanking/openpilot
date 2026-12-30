@@ -13,6 +13,9 @@ import {createRearFraming} from '../features/cockpit/rear_framing.js';
 import {createLocalMedia} from '../features/cockpit/local_media.js';
 import {createVehicleSkinCache,selectedSkin} from '../features/cockpit/vehicle.js';
 import {installWidePages} from '../features/cockpit/wide_pages.js';
+import {brakeDemand,createBrakeStripes,createOverhead,createViewTurn} from '../features/cockpit/overhead.js';
+import {createSlotView} from '../features/cockpit/lane_slot.js';
+import {pathLateral} from '../features/drive/contents/vision/hud/road_scene_style.js';
 import {createDrivingScene3D} from '../features/drive/contents/vision/hud/scene_3d.js';
 import {createLaneChangePath} from '../features/drive/contents/vision/lane_change_path.js';
 import {signalIndicators} from '../features/drive/contents/vision/hud/traffic_signal.js';
@@ -38,7 +41,7 @@ import {isMetric,speedIn,tyre,tyreUnit} from '../features/cab/units.js';
 import {createDrivers} from '../features/cab/drivers.js';
 import {createTrips} from '../features/cab/trips.js';
 import {arRoute} from '../features/cab/ar_route.js';
-import {WorldPose} from '../features/drive/contents/vision/hud/osm_world.js';
+import {WorldPose,surePose} from '../features/drive/contents/vision/hud/osm_world.js';
 import {TURN_ICONS} from '../features/cab/turn_icons.js';
 import {icon as drawIcon} from '../features/navigator/format.js';
 import {createVoice} from '../features/cab/voice.js';
@@ -77,7 +80,8 @@ function swingView(car,at){
   return parking.update(swingCar,swingClock,swingClock,calm?.matches===true);
 }
 function openScene(){if(!scene){scene=createDrivingScene3D(document,window,{localScene:true,look:'device'});sceneFrames=0;$('scenePane').dataset.ready='false';$('scenePane').prepend(scene.canvas);}}
-function closeScene(){scene?.destroy();scene?.canvas.remove();scene=null;parking.reset();swing=swingFrom=null;}
+const overhead=createOverhead(),viewTurn=createViewTurn(),brakeStripes=createBrakeStripes();let stripes=null,movedAt=0,slot=null;const slotView=createSlotView();
+function closeScene(){overhead.reset();viewTurn.home();scene?.destroy();scene?.canvas.remove();scene=null;parking.reset();swing=swingFrom=null;}
 // ---- cameras
 let camera='road',bareWhenLive=false;const autoLive=createAutoLive();
 const cameraFrames=createFramePoller(window,{image:$('cameraImage'),notice:$('cameraNotice'),tr,status:code=>{$('cameraEnable').hidden=code!==403;}}),deviceFrames=createFramePoller(window,{image:$('deviceImage'),notice:$('deviceNotice'),tr});
@@ -88,10 +92,11 @@ const live=createLiveCamera(document,window,$('cameraLive'),state=>{
   if(state==='live'){cameraFrames.stop();$('cameraEnable').hidden=true;if(bareWhenLive){bareWhenLive=false;bare(true);}}else cameraFrames.start('road');
 },()=>intentFeed.rainbow()||prefs.get('path')==='rainbow'&&state.get('carControl')?.latActive===true,nextTurn,routeOnRoad);
 // ---- where the car is on its route, while the live picture shows the way
+const ROUGH={remembered:'上次停車位置',direction:'起步後校正方向'};
 const routePose=new WorldPose();let poseNext=0,poseBusy=false;
 async function readPose(at){
   if(poseBusy||at<poseNext)return;poseBusy=true;poseNext=at+400;
-  try{routePose.accept((await json('/api/navigation/scene')).pose,now());}catch{routePose.accept(null,now());}finally{poseBusy=false;}
+  try{routePose.accept(surePose((await json('/api/navigation/scene')).pose),now());}catch{routePose.accept(null,now());}finally{poseBusy=false;}
 }
 /** The route in metres from the car for the arrows on the road, close to a turn. */
 function routeOnRoad(){
@@ -436,7 +441,7 @@ async function refreshRoute(at){
     if(asked&&!destination)return;
     route=keepRoute(route,answer,now(),!!destination);
     map.setRoute(route.coordinates,route.coordinates.length?String(route.id):'');
-  }finally{clearTimeout(timer);routeBusy=false;routeNext=now()+(route.coordinates.length?1000:3000);}
+  }finally{clearTimeout(timer);routeBusy=false;routeNext=now()+(route.coordinates.length?1000:destination?500:3000);}
 }
 async function refreshDestination(){try{const v=await json('/api/navigation/destination');destination=v.destination;routeState=v.route_state||'idle';}catch{}}
 const ROUTE_STATES={ready:'導航中：',no_route:'找不到路線：',no_data:'請先下載導航資料：',external:'其他導航使用中，暫停：'};
@@ -455,6 +460,14 @@ const ROUTE_STATES={ready:'導航中：',no_route:'找不到路線：',no_data:'
   });
   const up=e=>{points.delete(e.pointerId);span=0;};c.addEventListener('pointerup',up);c.addEventListener('pointercancel',up);
   c.addEventListener('wheel',e=>{map.zoomBy(e.deltaY<0?1.12:1/1.12);e.preventDefault();},{passive:false});
+}
+// ---- gestures on the 3D view
+{
+  const pane=$('scenePane');
+  pane.addEventListener('pointerdown',e=>{viewTurn.down(e.pointerId,e.clientX,e.clientY);pane.setPointerCapture?.(e.pointerId);});
+  pane.addEventListener('pointermove',e=>{const box=pane.getBoundingClientRect();viewTurn.move(e.pointerId,e.clientX,e.clientY,box.width,box.height);});
+  const up=e=>viewTurn.up(e.pointerId);pane.addEventListener('pointerup',up);pane.addEventListener('pointercancel',up);
+  pane.addEventListener('wheel',e=>{viewTurn.zoomBy(e.deltaY<0?1.12:1/1.12);e.preventDefault();},{passive:false});
 }
 $('zoomIn').onclick=()=>map.zoomBy(1.35);$('zoomOut').onclick=()=>map.zoomBy(1/1.35);$('recentre').onclick=()=>map.recentre();
 
@@ -517,7 +530,7 @@ function slow(at){
   $('alert').hidden=!full;if(full){write($('alert').firstElementChild,shown.title);write($('alert').lastElementChild,shown.detail);}
   // The picture can stand still or show an old warning while the link is down
   const cut=status.state==='lost'&&['camera','scene'].includes(panel)?{level:2,title:'車機連線中斷',detail:'畫面可能已停住，請看車機螢幕與路況'}:null;
-  const text=cut||(shown&&!full)?cut||shown:sides.text?{level:2,title:sides.text,detail:''}:intent?.lane?{level:2,title:intent.lane,detail:''}:SLOWING.test(intent?.reason||'')?{level:1,title:intent.reason,detail:''}:null;
+  const text=cut||(shown&&!full)?cut||shown:sides.text?{level:2,title:sides.text,detail:''}:intent?.lane?{level:2,title:intent.lane,detail:''}:SLOWING.test(intent?.reason||'')?{level:1,title:intent.reason,detail:''}:intent?.suggestion?.words?{level:'tip',title:intent.suggestion.words[0],detail:intent.suggestion.words[1]}:null;
   $('message').hidden=!text||full;
   if(text){
     const key=[text.title,text.detail,words.lang].join('|');
@@ -525,7 +538,7 @@ function slow(at){
     $('message').dataset.level=String(text.level);
   }
   if(prefs.get('voice')==='on')voice.update(step,{speed:car?.vEgo,lang:words.lang,metric:km,route:route.id,quiet:(alert?.level||0)>=2});
-  $('link').dataset.state=status.state;write($('linkText'),light?.tunnel?'隧道中':map.coasting?'GPS 訊號中斷':status.text);
+  $('link').dataset.state=status.state;write($('linkText'),light?.tunnel?'隧道中':ROUGH[map.rough]?ROUGH[map.rough]:map.coasting?'GPS 訊號中斷':status.text);
   if(autoLive(at,{on:prefs.get('autolive')==='on',started:state.get('deviceState')?.started,home:panel==='map'||panel===prefs.get('start')&&panel==='scene'})){open('camera');bareWhenLive=true;}
   trips.block(Number.isFinite(car?.vEgo)&&car.vEgo>.3);
   // P, D and tunnels have their animations in the 3D view
@@ -538,24 +551,46 @@ function slow(at){
   if(player){volume=duckedVolume(volume,alert||(voice.speaking?{level:1}:null),.1);if(Math.abs(player.volume-volume)>.005)player.volume=volume;}
   skins.refresh?.();
   if(at-destinationAt>8000){destinationAt=at;void refreshDestination();void vehicles.refresh();}
+  else if(destination&&!route.coordinates.length&&at-stateAt>1000){stateAt=at;void refreshDestination();} // a route is being calculated
 }
 const appUpdate=createAppUpdate(window);
 $('appLater').onclick=$('appOpen').onclick=()=>{appUpdate.later();$('appUpdate').hidden=true;};
-let destinationAt=-Infinity;
+let destinationAt=-Infinity,stateAt=-Infinity;
 const SLOWING=/減速|煞|停|接近|切入|號誌|彎|限速|測速|路口/;
 
 const steady=createSteadyTracks();
+/** Our own way, to tell who moves over ground, who crosses it and whom we brake for. */
+function moves(at){
+  const car=state.get('carState');
+  if(!car?.canValid||car.canTimeout||!(at-state.stamp('carState')<500)||!Number.isFinite(car.vEgo))return null;
+  const speed=car.gearShifter==='reverse'?-car.vEgo:car.vEgo,lead=state.get('radarState')?.leadOne,path=state.get('modelV2')?.position;
+  return {speed,turn:Number.isFinite(car.steeringAngleDeg)?speed*car.steeringAngleDeg*STEER_TO_CURVE:0,path:x=>pathLateral(path,x+1.52),
+    cause:stripes?.on&&lead?.status&&at-state.stamp('radarState')<500?[lead.dRel,-lead.yRel]:null};
+}
 function traffic(at){
   const stamps={modelV2:state.stamp('modelV2'),radarState:state.stamp('radarState'),carState:state.stamp('carState')};
-  return parkVehicles(steady(cockpitTraffic(state.get('modelV2'),state.get('radarState'),stamps,at,[],state.get('carState'),intent?.corners,intent?.sceneObjects??null,intentFeed.signals().signalHeads,intent?.headings,intent?.standingRadar),at),intentFeed.spaces());
+  return parkVehicles(steady(cockpitTraffic(state.get('modelV2'),state.get('radarState'),stamps,at,[],state.get('carState'),intent?.corners,intent?.sceneObjects??null,intentFeed.signals().signalHeads,intent?.headings,intent?.standingRadar),at,moves(at)),intentFeed.spaces());
+}
+let turnedAt=0;
+/** Where the driver has turned the view, or the view from above while the car waits. */
+function sceneTurn(car,at,tunnel){
+  const dt=Math.min(.2,Math.max(0,(at-turnedAt)/1000));turnedAt=at;
+  if(swing||tunnel?.low>0)viewTurn.home();
+  const turn=viewTurn.update(dt),valid=car?.canValid&&!car.canTimeout&&at-state.stamp('carState')<500?car:null;
+  const above=overhead.update(valid,dt,{allowed:!turn.held&&!(tunnel?.low>0),reduced:calm?.matches===true});
+  return {yaw:turn.yaw,pitch:turn.pitch,driveZoom:turn.zoom,above};
 }
 function frame(at){
   if(paused||document.hidden)return;
   requestAnimationFrame(frame);
   if(at-lastSlow>=100){lastSlow=at;slow(at);}
   // 30 pictures a second are enough for a map and leave room for the box's other work
-  if(at-lastFrame<(panel==='scene'?swing&&!swing.done?15:48:panel==='camera'?98:31))return; // the corner map leaves the video its time
+  if(at-lastFrame<(panel==='scene'?swing&&!swing.done||overhead.moving||viewTurn.moving?15:48:panel==='camera'?98:31))return; // the corner map leaves the video its time
   lastFrame=at;
+  {
+    const car=state.get('carState'),valid=car?.canValid&&!car.canTimeout&&at-state.stamp('carState')<500?car:null,dt=Math.min(.2,Math.max(0,(at-movedAt)/1000));movedAt=at;
+    stripes=brakeStripes(brakeDemand(valid,state.get('carControl'),state.get('longitudinalPlan'),state.get('selfdriveState')?.enabled===true),dt);slot=slotView.update(intent?.suggestion,dt);
+  }
   const car=state.get('carState'),model=state.get('modelV2'),tunnel=tunnelMotion(intent?.light,car?.vEgo,at),tracks=traffic(at),ratio=Math.min(devicePixelRatio||1,1.5);
   if(!$('mapPane').hidden){
     const box=$('mapPane').getBoundingClientRect(),u=layout.unit,wide=layout.mode==='wide',corner=panel==='camera',sheet=!$('sheet').hidden&&panel!=='search';
@@ -571,8 +606,8 @@ function frame(at){
     // The buttons cover the lower edge: our own car and a vehicle behind have to be seen above them.
     const points=rear(tracks,at),skin=selectedSkin(skins.current(),'auto');
     const w=Math.round(box.width*ratio),h=Math.round(box.height*ratio);
-    const view={bottomFraction:layout.mode==='tall'?.24:.17,roadOverview:true,pitch:34,distance:10.5,...(points.length?{rearPoints:points}:{})};
-    preview.tunnel=tunnel;
+    const view={bottomFraction:layout.mode==='tall'?.24:.17,roadOverview:true,...sceneTurn(car,at,tunnel),distance:10.5,...(points.length?{rearPoints:points}:{})};
+    preview.tunnel=tunnel;preview.stripes=stripes;preview.slot=slot;
     // The first pictures take longer, the way of the view starts after them
     swing=sceneFrames<SCENE_READY?null:swingView(car,at);
     if(swing){
@@ -586,10 +621,15 @@ function frame(at){
   }
 }
 
-function resume(){if(!paused&&lastFrame)return;paused=false;link.resume();routeNext=0;if(panel==='camera')selectCamera(camera);if(panel==='settings'&&tab==='device')deviceFrames.start('device');lastFrame=1;requestAnimationFrame(frame);}
-function pause(){paused=true;link.pause();voice.stop();intentFeed.clear();cameraFrames.stop();live.stop();deviceFrames.stop();}
+const LIVE_AWAY=60000;let liveLeaving=null; // ms that the live picture waits behind the car's own cameras, starting it takes seconds
+function resume(){if(!paused&&lastFrame)return;paused=false;clearTimeout(liveLeaving);liveLeaving=null;link.resume();routeNext=0;if(panel==='camera')selectCamera(camera);if(panel==='settings'&&tab==='device')deviceFrames.start('device');lastFrame=1;requestAnimationFrame(frame);}
+function pause(leaving=false){
+  paused=true;link.pause(leaving===true);voice.stop();intentFeed.clear();cameraFrames.stop();deviceFrames.stop();
+  if(leaving===true){clearTimeout(liveLeaving);liveLeaving=null;live.stop();}
+  else liveLeaving??=setTimeout(()=>{liveLeaving=null;if(paused)live.stop();},LIVE_AWAY);
+}
 document.addEventListener('visibilitychange',()=>{if(document.hidden)pause();else{paused=true;resume();}});
-addEventListener('pagehide',event=>{pause();if(!event.persisted){closeScene();map.dispose();media?.dispose();}});
+addEventListener('pagehide',event=>{pause(true);if(!event.persisted){closeScene();map.dispose();media?.dispose();}});
 addEventListener('pageshow',event=>{if(event.persisted){paused=true;resume();}});
 // What the Android app expects of this page
 window.CarrotCockpit={layoutVersion:23,pause,resume(){paused=true;resume();},back(){
