@@ -9,6 +9,7 @@ import {parkingObservation, parkingDistanceText, parkingWheelTicks} from './park
 import {createEgoVehicle3D} from '../../../../cockpit/ego_vehicle_3d.js';
 import {GLOW,WIDTH,rainbowMaterial,rainbowPhase,rainbowSides} from './rainbow_path.js';
 import {createParkingSpaces} from './parking_spaces.js';
+import {createReverseGround} from '../../../../cockpit/reverse_view.js';
 import {createDeviceLook,deviceColors} from './device_look.js';
 import {displayX,parkedX} from '../../../../cockpit/spacing.js';
 import {createRoadLibrary} from './road_model_library.js';
@@ -24,6 +25,7 @@ import {createOsmWorld,outdoorColors} from './osm_world.js';
 import {createMapCredit} from './osm_credit.js';
 import {REAR_RANGE} from '../../../../cockpit/traffic.js';
 import {ZONE_AT} from '../../../../cockpit/lane_slot.js';
+import {surroundingQuads} from '../../../../cockpit/surroundings.js';
 import {createSqueeze} from '../../../../cockpit/squeeze.js';
 import {createDimmer,createMotionMarks,STRIPED} from '../../../../cockpit/motion_marks.js';
 import {createFader} from '../../../../cockpit/fade_materials.js';
@@ -34,7 +36,7 @@ const clamp=(n,a,b)=>Math.max(a,Math.min(b,n));
 const LEAVING=15; // m
 const placed=o=>{
   const more=finite(o.opacity)?LEAVING:0;
-  return (o.x>0||(o.origin==='device_scene'&&o.x>=-.52)||((o.rearRadar===true||more>0)&&o.x>=-REAR_RANGE-more))
+  return (o.x>0||(o.origin==='device_scene'&&o.x>=(o.parked===true?-17:-.52))||((o.rearRadar===true||more>0)&&o.x>=-REAR_RANGE-more))
     &&o.x<=(o.nativeVehicleMarker||o.measuredClass||o.origin==='device_signal'?110:75)+more&&Math.abs(o.y)<=(o.origin==='device_signal'?28:20);
 };
 export function sceneTargets(scene){
@@ -101,7 +103,7 @@ export function createDrivingScene3D(doc,target,{onChange=()=>{},scenery=null,lo
       onChange();
     });
   }
-  const hudNodes=new Map(),parkingNodes=[];let spaces=null,device=null,marks=null,squeezedAt=0;const dimmer=createDimmer(),squeeze=createSqueeze();
+  const hudNodes=new Map(),parkingNodes=[];let spaces=null,reverseGround=null,device=null,marks=null,squeezedAt=0;const dimmer=createDimmer(),squeeze=createSqueeze();
   const objectNodes=new Map(),pool=new Map(),ribbons=[];
   const fader=createFader(21); // after the road and the shadows
   let volume=null,lastPositions=null,rangeLines=null,lastRanges=null;
@@ -202,7 +204,7 @@ export function createDrivingScene3D(doc,target,{onChange=()=>{},scenery=null,lo
     });
   }
   let renderWidth=0,renderHeight=0,lastStats={backend:'not-started',objects:0,classified:0,unknown:0};
-  const dispose=()=>{fader.dispose();dimmer.dispose();marks?.dispose();marks=null;spaces?.dispose();spaces=null;tunnel?.dispose();tunnel=null;facts?.dispose();facts=null;device?.dispose();device=null;studio?.dispose();studio=null;clusterBody.dispose();distanceSprite?.material.map.dispose();distanceSprite?.material.dispose();distanceSprite=null;distanceLabel='';proximityMarker=null;for(const m of ribbons){m.geometry.dispose();m.material.dispose();}ribbons.length=0;models?.dispose();models=null;scene?.traverse(o=>{if(o.userData?.owned){o.geometry?.dispose();o.material?.dispose();}});renderer?.dispose();renderer=null;discarded+=objectNodes.size+pooled;objectNodes.clear();pool.clear();pooled=0;predictedMesh?.dispose();predictedLine?.dispose();highlightedCar?.dispose();highlightedCar=null;shadow=null;roadCache=null;hudNodes.clear();parkingNodes.length=0;ego=null;renderWidth=renderHeight=0;};
+  const dispose=()=>{fader.dispose();dimmer.dispose();marks?.dispose();marks=null;spaces?.dispose();spaces=null;reverseGround?.dispose();reverseGround=null;tunnel?.dispose();tunnel=null;facts?.dispose();facts=null;device?.dispose();device=null;studio?.dispose();studio=null;clusterBody.dispose();distanceSprite?.material.map.dispose();distanceSprite?.material.dispose();distanceSprite=null;distanceLabel='';proximityMarker=null;for(const m of ribbons){m.geometry.dispose();m.material.dispose();}ribbons.length=0;models?.dispose();models=null;scene?.traverse(o=>{if(o.userData?.owned){o.geometry?.dispose();o.material?.dispose();}});renderer?.dispose();renderer=null;discarded+=objectNodes.size+pooled;objectNodes.clear();pool.clear();pooled=0;predictedMesh?.dispose();predictedLine?.dispose();highlightedCar?.dispose();highlightedCar=null;shadow=null;roadCache=null;hudNodes.clear();parkingNodes.length=0;ego=null;renderWidth=renderHeight=0;};
   const contextLost=e=>{e.preventDefault();lost=true;canvas.hidden=true;lastStats={...lastStats,backend:'context-lost'};onChange();};
   const contextRestored=()=>{if(closed)return;lost=false;failed=false;volume?.dispose();volume=null;lastPositions=null;rangeLines=null;lastRanges=null;cloud=null;lastPoints=null;dispose();library.dispose();library=createRoadLibrary(target,doc,onChange);onChange();};
   canvas.addEventListener('webglcontextlost',contextLost);canvas.addEventListener('webglcontextrestored',contextRestored);
@@ -245,7 +247,7 @@ export function createDrivingScene3D(doc,target,{onChange=()=>{},scenery=null,lo
         const g=new T.BufferGeometry();g.setAttribute('position',new T.BufferAttribute(new Float32Array(72),3).setUsage(T.DynamicDrawUsage));
         const node=new T.Mesh(g,new T.MeshBasicMaterial({color:'#e9bf72',side:T.DoubleSide}));node.userData.owned=true;node.frustumCulled=false;world.add(node);parkingNodes.push(node);
       }
-      spaces=createParkingSpaces(T,doc);world.add(spaces.group);
+      spaces=createParkingSpaces(T,doc);world.add(spaces.group);reverseGround=createReverseGround(T);world.add(reverseGround.group);
       tunnel=createTunnel();world.add(tunnel.group);facts=createRoadFacts();world.add(facts.group);
       marks=createMotionMarks(T);world.add(marks.mesh);
       if(look==='device'){device=createDeviceLook(T);world.add(device.group);ground.visible=false;}
@@ -421,6 +423,7 @@ export function createDrivingScene3D(doc,target,{onChange=()=>{},scenery=null,lo
         if(node.visible)positions.needsUpdate=true;
       }
       spaces.update(view?.parking?[]:data.spaces,{night,ego:skin?.scale?.[0]||1});
+      reverseGround.update(view?.parking||data.parkFade>0?null:data.reverse,{night,ego:skin?.scale?.[0]||1});
       const visible=new Set(),objects=sceneTargets(data);
       const lodCounts=[0,0,0],frameTime=target.performance?.now?.()??Date.now();
       // Very close vehicles press ours a little, and no two bodies are drawn into each other
@@ -478,7 +481,7 @@ export function createDrivingScene3D(doc,target,{onChange=()=>{},scenery=null,lo
           const long=o.kind==='truck'||o.kind==='bus',narrow=['bicycle','motorcycle','person'].includes(o.kind);
           placeShadow(shadowCount++,shownX,shownY,node.rotation.z,long?8:narrow?1.6:4.9,long?2.9:narrow?.85:2.2,finite(o.opacity)?o.opacity:1);
         }
-        if(o.mark>.02||o.line>1.5){
+        if(o.mark>.02||o.line>1.5||data.around?.on&&o.kind!=='traffic light'&&o.kind!=='stop sign'){
           const long=o.kind==='truck'||o.kind==='bus',narrow=['bicycle','motorcycle','person'].includes(o.kind);
           marked.push({x:shownX,y:shownY,turn:node.rotation.z,half:long?4:narrow?1:2.35,width:long?1.25:narrow?.4:.95,line:o.line,way:o.way,mark:o.mark,opacity:finite(o.opacity)?o.opacity:1});
         }
@@ -488,7 +491,8 @@ export function createDrivingScene3D(doc,target,{onChange=()=>{},scenery=null,lo
       marks.update(view?.parking||data.parkFade===1?{}:{stripes,front:2.45*(skin?.scale?.[0]||1),at:x=>pathLateral(way,x)??NaN,end:Math.min(100,way?.x?.at?.(-1)??0),
         color:deviceColors(night)[data.steering===true?'near':'path'].slice(1).match(/../g).map(v=>parseInt(v,16)/255),actors:marked,night,
         slot:data.slot?{...data.slot,x:2.35*(skin?.scale?.[0]||1)+data.slot.ahead}:null,
-        zones:(data.zones||[]).filter(z=>z.side!==data.slot?.side).map(z=>({...z,x:2.35*(skin?.scale?.[0]||1)+ZONE_AT}))});
+        zones:(data.zones||[]).filter(z=>z.side!==data.slot?.side).map(z=>({...z,x:2.35*(skin?.scale?.[0]||1)+ZONE_AT})),
+        extra:data.around?.on?surroundingQuads({...data.around,actors:marked,model,front:2.35*(skin?.scale?.[0]||1),night}):[]});
       shadow.count=shadowCount;shadow.instanceMatrix.needsUpdate=shadow.geometry.attributes.shade.needsUpdate=true;
       for(const [key,node] of objectNodes)if(!visible.has(key))release(key,node);
       const surface=data.cluster?data.clusterMesh:localScene&&skin&&doc.defaultView?drivingSurface(doc,skin.id):null;

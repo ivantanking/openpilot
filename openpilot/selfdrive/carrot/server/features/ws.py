@@ -115,6 +115,16 @@ def _rear_sensed(params):
     return senses_rear(cp)
 
 
+def _steering(params):
+  """[steering wheel angle for one degree of the wheels, wheelbase in m] of this car, None while it is not known."""
+  from openpilot.cereal import car
+  raw = params.get('CarParams')
+  if not raw:
+    return None
+  with car.CarParams.from_bytes(raw) as cp:
+    return [round(cp.steerRatio, 2), round(cp.wheelbase, 3)] if 5 < cp.steerRatio < 30 and 1.5 < cp.wheelbase < 5 else None
+
+
 def _suggestion(state, sm, now, translations):
   """The free place beside us as on the device's own screen, with its words."""
   from openpilot.selfdrive.ui.driving_intent import turn_near
@@ -160,7 +170,9 @@ def _scene_status(state):
   from openpilot.selfdrive.ui.map_facts import MapFacts, edges
   from openpilot.selfdrive.ui.map_signal import MapSignal
   from openpilot.selfdrive.ui.signal_hold import SignalHold
-  from openpilot.selfdrive.ui.vehicle_headings import Headings, radar_targets
+  from openpilot.selfdrive.ui.surroundings import Surroundings
+  from openpilot.selfdrive.navigation.takeovers import asked
+  from openpilot.selfdrive.ui.vehicle_headings import Headings, radar_targets, told_headings
 
   if 'scene_sm' not in state:
     from openpilot.common.quiet_messaging import quiet
@@ -175,6 +187,10 @@ def _scene_status(state):
   translations = _cockpit_translations()
   for key in ('lane', 'reason'):
     display[key] = translations.get(display[key]) or display[key]
+  if display['laneDetail']:
+    words, value = display['laneDetail']
+    words = translations.get(words) or words
+    display['laneDetail'] = words if value is None else words.format(value)
   if display['navigation']:
     label, distance = display['navigation']
     display['navigation'] = (translations.get(label) or label, distance)
@@ -211,14 +227,19 @@ def _scene_status(state):
     params = Params()
     state['rainbow_next'], state['rainbow'] = now + 2., params.get_bool('RainbowMode')
     state['suggest'] = params.get_bool('SuggestLaneChange')
+    state['surround'] = params.get_bool('ShowSurroundings')
     if state.get('rear_sensed') is None:
       state['rear_sensed'] = _rear_sensed(params)
+    if state.get('steering') is None:
+      state['steering'] = _steering(params)
   display['rainbow'] = state['rainbow'] and fresh(sm, 'carControl', .5, now) and sm['carControl'].latActive
   display['suggestion'] = _suggestion(state, sm, now, translations)
+  display['takeover'] = asked(now)
+  display['surroundings'] = {**state.setdefault('surroundings', Surroundings()).update(sm, now, facts.lanes), 'on': state['surround']}
   display['corners'] = display['headings'] = ()
   display['parkingSectors'] = ()
   radar = sm['radarState'] if fresh(sm, 'radarState', .5, now) else None
-  standing = state.setdefault('radar_vehicles', RadarVehicles()).standing(radar, car, now)
+  standing = state.setdefault('radar_vehicles', RadarVehicles()).standing(radar, car, now, sm['liveTracks'] if fresh(sm, 'liveTracks', .35, now) else None)
   display['standingRadar'] = sorted(standing)
   tracks = None
   if (fresh(sm, 'liveTracks', .35, now) and fresh(sm, 'carState', .5, now) and
@@ -235,7 +256,7 @@ def _scene_status(state):
     stamp = sm.logMonoTime['liveTracks'] / 1e9
     if stamp != headings.last:
       headings.update(radar_targets(tracks), sm['carState'].vEgo, sm['carState'].steeringAngleDeg, stamp,
-                      (path.x, path.y) if path is not None else None)
+                      (path.x, path.y) if path is not None else None, told_headings(tracks))
     display['headings'] = [(round(d, 1), round(y, 1), round(angle, 3), ':'.join(map(str, key))) for d, y, angle, key in headings.rows]
     expires = min(sm.logMonoTime['liveTracks'] / 1e9 + .35, sm.logMonoTime['carState'] / 1e9 + .5)
     if tracks.cornerScanMonoTime and now <= tracks.cornerScanMonoTime / 1e9 + .5:
@@ -257,11 +278,15 @@ def _scene_status(state):
     beside = handover.update(seen, car.vEgo, (car.leftBlindspot, car.rightBlindspot), now, front_corners=handover.front_corners(tracks, now))
     display['radarSceneObjects'] = [*display['radarSceneObjects'],
                                     *((kind, d + RADAR_TO_CAMERA, y, None, f'handover:{number}', 400, v) for kind, d, y, number, v, _ in beside)]
-  display['parkingSpaces'] = []
+  display['parkingSpaces'], display['parkingSeen'] = [], None
+  display['steering'] = state.get('steering')
   if car is not None:
     speed = -car.vEgo if car.gearShifter == 'reverse' else car.vEgo
     turn = turn_rate(speed, car.steeringAngleDeg)
-    found = state.setdefault('parking_spaces', ParkingSpaces()).update(now, speed, turn)
+    screen = state.setdefault('parking_spaces', ParkingSpaces())
+    found = screen.update(now, speed, turn)
+    if speed < 0 or car.gearShifter in ('reverse', 'park'):  # what the cameras have seen of the ground, for the view while reversing
+      display['parkingSeen'] = screen.seen
     vehicles = [(row[0], row[1], row[2], row[3]) for row in (*display['sceneObjects'], *display['radarSceneObjects']) if row[0] != 'person']
     vehicles += [('car', d + RADAR_TO_CAMERA, y, None) for d, y, *_ in display['corners']] + (
       [('car', lead.dRel + RADAR_TO_CAMERA, -lead.yRel, None) for lead in (radar.leadOne, radar.leadTwo)

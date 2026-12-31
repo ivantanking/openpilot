@@ -28,7 +28,7 @@ USB 경로는 호스트, 허브, 브리지 순입니다. 보드 입력 측정값
 
 **주간·야간 색상**(`DeviceSceneLight`)에서 방식을 선택합니다. `0` 자동(기본값), `1` 항상 주간, `2` 항상 야간입니다. 기기의 토글 화면, Carrot Web의 화면 설정 또는 콕핏 앱의 **설정 → 장치**에서 바꿀 수 있습니다. 재시작 없이 3D 화면에 적용되며 카메라 화면의 색상은 그대로입니다. 콕핏 앱은 개인 설정에서 따로 선택하며, 앱의 자동은 기기에서 고른 색상이 아니라 차량 밖 밝기를 따릅니다.
 
-**차로 변경 제안**(`SuggestLaneChange`, 켜짐)은 앞차가 느릴 때 옆 차로의 빈 공간을 표시합니다. 표시 전용입니다. **옆 차량과 거리 유지**(`GiveWayBeside`, 꺼짐)는 매우 가까운 옆 차량이 있을 때 차로 안에서 반대쪽으로 최대 25 cm 조향하며 다음 주행부터 적용됩니다. 둘 다 기기의 토글 화면과 Carrot Web의 **화면**에 있으며 [콕핏](carrot-web.md) 문서에서 설명합니다.
+**주변 점유 표시**(`ShowSurroundings`, 꺼짐)는 점유된 위치, 길가에 멈춰 있는 물체, 변경할 수 없는 쪽과 현재 차로를 표시합니다. 표시 전용입니다. **차로 변경 제안**(`SuggestLaneChange`, 켜짐)은 앞차가 느릴 때 옆 차로의 빈 공간을 표시합니다. 표시 전용입니다. **옆 차량과 거리 유지**(`GiveWayBeside`, 꺼짐)는 매우 가까운 옆 차량이 있을 때 차로 안에서 반대쪽으로 최대 25 cm 조향하며 다음 주행부터 적용됩니다. 모두 기기의 토글 화면과 Carrot Web의 **화면**에 있으며 [콕핏](carrot-web.md) 문서에서 설명합니다.
 
 인식한 신호등은 일부 영상에서 놓쳐도 화면에 유지됩니다. 빨간불은 5초(정차 중 10초), 초록불은 3초, 노란불은 2초입니다. 빨간불은 바로 표시하고, 초록불은 0.5초 이상 이어져야 빨간불을 대신합니다. 콕핏 앱은 지도, 주행 장면, 실시간 화면에 같은 신호등을 표시합니다. 표시 전용이며 몇 초 전 정보일 수 있으므로 항상 실제 신호를 따르세요.
 
@@ -288,7 +288,7 @@ Carrot Web 설정 화면에서는 다음 기능을 사용할 수 있습니다.
 | ONNX 차선·BSD | `ShareData`, `OnnxBsdEnabled`, `OnnxLaneThreshold`, `OnnxLaneIntervalMs`, `OnnxBsdThreshold`, `OnnxBsdSmoothingMs`, `OnnxBsdIntervalMs` | 차선 종류 인식과 별도 카메라 BSD 실행 및 세부 조정 |
 | 중앙 보정 | `PathOffset`, `CameraYawTrimDeg` | 레인모드 경로의 좌우 위치와 카메라 YAW 미세 보정 |
 | 조향감 | `SteerActuatorDelay`, `LatSmoothSec`, `LatSuspendAngleDeg`, `CustomSR`, `SteerRatioRate` | 조향 시점, 평활화, 일시중지 각도와 조향비 |
-| [차로 변경](lane-change.md)·자동 턴 | `LaneChangeNeedTorque`, `LaneChangeDelay`, `LaneChangeBsd`, `LaneLineCheck`, `BlinkerLatchedTurn`, `LaneChangeLeverWait`, `AutoTurnControl`, `AutoTurnControlRightLaneChange`, `ManualLaneChangeIndicator`, `ManualTurnIndicator`, `ModelDesireIndicator`, `ModelPathIndicator`, `AutoTurnControlSpeedTurn`, `AutoTurnControlTurnEnd`, `AutoTurnMapChange` | 차로 변경 진입 조건과 ATC 동작 |
+| [차로 변경](lane-change.md)·자동 턴 | `LaneChangeNeedTorque`, `LaneChangeDelay`, `LaneChangeBsd`, `LaneChangeRearGuard`, `LaneLineCheck`, `BlinkerLatchedTurn`, `LaneChangeLeverWait`, `AutoTurnControl`, `AutoTurnControlRightLaneChange`, `ManualLaneChangeIndicator`, `ManualTurnIndicator`, `ModelDesireIndicator`, `ModelPathIndicator`, `AutoTurnControlSpeedTurn`, `AutoTurnControlTurnEnd`, `AutoTurnMapChange` | 차로 변경 진입 조건과 ATC 동작 |
 | 레인모드 | `LatMpcPathCost`, `LatMpcMotionCost`, `LatMpcAccelCost`, `LatMpcJerkCost`, `LatMpcSteeringRateCost`, `LatMpcInputOffset`, `UseLaneLineSpeed`, `UseLaneLineCurveSpeed`, `AdjustLaneOffset` | 레인모드 MPC 가중치와 차선 사용 조건 |
 | 고급 토크·토크 계수 | `LateralTorqueCustom`, `LateralTorqueAccelFactor`, `LateralTorqueFriction`, `LateralTorqueKpV`, `LateralTorqueKiV`, `LateralTorqueKf`, `LateralTorqueKd` | 커스텀 토크 제어 계수 |
 | 고급 토크·검색 전용 | `NNFF` | 토크 조향의 신경망 피드포워드 옵션 |
@@ -298,11 +298,11 @@ Carrot Web 설정 화면에서는 다음 기능을 사용할 수 있습니다.
 
 저장된 `LatSuspendAngleDeg` 값이 없거나 읽을 수 없거나 0 이하이면 마지막으로 읽은 양수 설정을 사용합니다. 시작 후 첫 양수 설정을 읽을 때까지는 등록된 기본값 300°를 사용합니다.
 
-**ADAS ECU에 연결한 EV6 HDA2 토크 조향**과 다른 CAN-FD 토크 조향 현대·기아·제네시스는 **HKG 속도 구간 조향 토크** (`SteerSpeedBands`, 기본 켜짐)를 사용합니다. 토크 상한은 25 km/h까지 384, 40 km/h부터 330이며 그 사이는 부드럽게 바뀝니다. 관리 홈의 고급 메뉴에서 끄면 270을 사용하고, 속도별 상한과 증감률도 조정할 수 있습니다. 카메라 배선의 IONIQ 5 HDA2는 제외됩니다. 더 낮은 양수 `CustomSteerMax`를 설정하면 해당 값이 상한이 됩니다. 일반 및 차선 변경 시 증가율은 기본 10 ms당 2이며 더 낮게 설정할 수 있습니다. 감소율은 조정하지 않으면 40 km/h 미만에서 10 ms당 10, 그 이상에서 3입니다. 좌우 조향각이 85° 이상으로 유지되면 요청 89프레임 후 2프레임 동안 요청 비트를 내립니다. 저장된 `MaxAngleFrames`와 관계없이 같은 주기를 사용합니다. `HkgPhase1Assist`나 `LowSpeedSteerReserve`를 켜도 이 토크 구간과 변화율을 유지하며 응답 기록과 기존 계기판 표시를 계속 사용할 수 있습니다. 실제 회전각은 차량 및 주행 조건에 따라 달라집니다.
+**ADAS ECU에 연결한 EV6 HDA2 토크 조향**과 다른 CAN-FD 토크 조향 현대·기아·제네시스는 **HKG 속도 구간 조향 토크** (`SteerSpeedBands`, 기본 켜짐)를 사용합니다. 토크 상한은 25 km/h까지 384, 40 km/h부터 330이며 그 사이는 부드럽게 바뀝니다. 10 ms당 증가는 35 km/h 아래에서 핸들에 힘이 없을 때 최대 4, 40 km/h부터 2입니다. 같은 곳의 **추천 설정**은 속도 구간 토크, 기아 저속 응답과 EV6의 각도 서보를 켜며 변경 항목을 먼저 보여 줍니다. 관리 홈의 고급 메뉴에서 끄면 270을 사용하고, 속도별 상한과 증감률도 조정할 수 있습니다. 카메라 배선의 IONIQ 5 HDA2는 제외됩니다. 더 낮은 양수 `CustomSteerMax`를 설정하면 해당 값이 상한이 됩니다. 일반 및 차선 변경 시 증가율은 기본 10 ms당 2이며 더 낮게 설정할 수 있습니다. 감소율은 조정하지 않으면 40 km/h 미만에서 10 ms당 10, 그 이상에서 3입니다. 좌우 조향각이 85° 이상으로 유지되면 요청 89프레임 후 2프레임 동안 요청 비트를 내립니다. 저장된 `MaxAngleFrames`와 관계없이 같은 주기를 사용합니다. `HkgPhase1Assist`나 `LowSpeedSteerReserve`를 켜도 이 토크 구간과 변화율을 유지하며 응답 기록과 기존 계기판 표시를 계속 사용할 수 있습니다. 실제 회전각은 차량 및 주행 조건에 따라 달라집니다.
 
 **기아 저속 회전 응답** (`KiaTurnInAssist`)은 기본 꺼짐입니다. 5 km/h 초과 30 km/h 미만에서 같은 방향의 회전 예측이 확인되면 곡률 필터 지연을 줄입니다. 초기 니로 PHEV와 옵티마 G4는 최저 조향 속도로 인해 제외됩니다. 직접 출력, 차선 계획, lat2v, 토크 한계 및 종방향 제어는 변경하지 않습니다. 두 옵션을 켜도 회전 보정은 한 번만 적용합니다. 실차 검증 전입니다.
 
-**EV6 조향각 서보** (`Ev6AngleServo`)와 **EV6 서보 자동 학습** (`Ev6ServoLearning`)은 기본 꺼짐이며 토크 조향 현대·기아·제네시스에 작용합니다. 토크 표는 EV6에서 측정했으며 다른 차량은 환산값으로 85 km/h까지만 사용합니다. 시동을 끈 상태에서 `tools/ev6/car_table.py`를 실행하면 해당 차량의 주행 기록으로 전용 표를 측정하고 속도별 신뢰도를 보여 줍니다. `--install`은 다음 시동부터 적용하고 `--remove`는 되돌립니다. 관리 홈의 고급 메뉴에서도 이 설정과 다른 조향 설정을 주차 중에 바꿀 수 있습니다. 학습은 조향 피드포워드를 최대 25%까지만 바꾸고 `Ev6ServoLearningReset`으로 초기화합니다. 실차 검증 전입니다.
+**EV6 조향각 서보** (`Ev6AngleServo`)와 **EV6 서보 자동 학습** (`Ev6ServoLearning`)은 기본 꺼짐이며 토크 조향 현대·기아·제네시스에 작용합니다. 토크 표는 EV6에서 측정했으며 다른 차량은 환산값으로 85 km/h까지만 사용합니다. 시동을 끈 상태에서 `tools/ev6/car_table.py`를 실행하면 해당 차량의 주행 기록으로 전용 표를 측정하고 속도별 신뢰도를 보여 줍니다. `--install`은 다음 시동부터 적용하고 `--remove`는 되돌립니다. 사용자 조향 토크(`LateralTorqueCustom`, 기본 켜짐)나 속도별 토크 없이 `LowSpeedSteerReserve`를 함께 켜면 서보는 60 km/h까지 작동하고 75 km/h에서 완전히 넘겨주므로 고속 조향은 그대로입니다. 관리 홈의 고급 메뉴에서도 이 설정과 다른 조향 설정을 주차 중에 바꿀 수 있습니다. 학습은 조향 피드포워드를 최대 25%까지만 바꾸고 `Ev6ServoLearningReset`으로 초기화합니다. 실차 검증 전입니다.
 
 **현대·기아 4차종 조향·커브 보조** (`HkgPhase1Assist`). 등록된 EV6, Ioniq 5, Carnival, Sorento 플랫폼에만 적용하며 기존 차종·HDA·토크/각도 판별을 유지합니다. 저속에서 같은 방향으로 커지는 진입 요구의 기존 목표 필터 시정수를 최대 40% 줄이고 30–40 km/h에서 원래 값으로 복귀합니다. 복귀와 반전은 원래 필터를 사용합니다. CAN-FD 토크 차량은 기존 LowSpeedSteerReserve의 자격 확인·토크 상한·변화율 보호도 재사용합니다. 각도 차량과 구형 Sorento의 실행기 권한은 늘리지 않습니다. 고속 소폭 곡률 수정에는 최대 0.08초 시정수의 추가 필터를 적용하고 큰 요구에는 필터를 줄입니다. 최종 곡률·실행기 제한은 그대로 적용됩니다. 저속 모델 목표 추종 개선은 차선 없는 모델 경로에만 적용하며 사용자 차선 계획 필터와 지연 보상은 유지합니다.
 

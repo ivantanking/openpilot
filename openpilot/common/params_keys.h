@@ -37,6 +37,7 @@ inline static std::unordered_map<std::string, ParamKeyAttributes> keys = {
     {"DisengageOnAccelerator", {PERSISTENT, BOOL, "0"}},
     {"DongleId", {PERSISTENT, STRING}},
     {"FormosaLinkEnabled", {PERSISTENT, BOOL, "1"}},
+    {"FormosaLinkFleet", {PERSISTENT, BOOL, "1"}},
     {"FormosaLinkRemoteSettings", {PERSISTENT, BOOL, "0"}},
     {"FormosaLinkRemoteWeb", {PERSISTENT, BOOL, "0"}},
     {"FormosaLinkSentry", {PERSISTENT, INT, "0"}},
@@ -105,6 +106,7 @@ inline static std::unordered_map<std::string, ParamKeyAttributes> keys = {
     {"Offroad_ConnectivityNeeded", {CLEAR_ON_MANAGER_START, JSON}},
     {"Offroad_ConnectivityNeededPrompt", {CLEAR_ON_MANAGER_START, JSON}},
     {"Offroad_ExcessiveActuation", {CLEAR_ON_MANAGER_START, JSON}},
+    {"Offroad_FleetJoined", {CLEAR_ON_MANAGER_START, JSON}},
     {"Offroad_IsTakingSnapshot", {CLEAR_ON_MANAGER_START, JSON}},
     {"Offroad_NeosUpdate", {CLEAR_ON_MANAGER_START, JSON}},
     {"Offroad_NoFirmware", {CLEAR_ON_MANAGER_START | CLEAR_ON_ONROAD_TRANSITION, JSON}},
@@ -366,6 +368,7 @@ inline static std::unordered_map<std::string, ParamKeyAttributes> keys = {
     {"DeviceSceneEco", {PERSISTENT, BOOL, "0"}},
     {"DeviceSceneDim", {PERSISTENT, BOOL, "0"}},
     {"GiveWayBeside", {PERSISTENT, BOOL, "0"}},  // up to 25 cm away from a vehicle very close beside, read at the start of a drive
+    {"ShowSurroundings", {PERSISTENT, BOOL, "0"}},  // taken places, painted lines and our lane in the 3D views
     {"SuggestLaneChange", {PERSISTENT, BOOL, "1"}},  // shown only, the driver signals
     {"DeviceSceneLight", {PERSISTENT, INT, "0"}},  // 0: by the light outside, 1: day, 2: night
     {"SunnyLaneCenter", {PERSISTENT, BOOL, "0"}},
@@ -408,6 +411,7 @@ inline static std::unordered_map<std::string, ParamKeyAttributes> keys = {
     {"LaneChangeDelay", {PERSISTENT, INT, "0"}},
     {"LaneChangeBsd", {PERSISTENT, INT, "0"}},
     {"LaneLineCheck", {PERSISTENT, INT, "0"}},
+    {"LaneChangeRearGuard", {PERSISTENT, BOOL, "0"}},
     {"AutoBlinkerControl", {PERSISTENT, INT, "0"}},
     {"BlinkerLatchedTurn", {PERSISTENT, INT, "0"}},
     {"LaneChangeLeverWait", {PERSISTENT, BOOL, "0"}},

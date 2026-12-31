@@ -23,11 +23,14 @@ from openpilot.selfdrive.controls.lib.desire_lib.constants import (
 from openpilot.selfdrive.controls.lib.desire_lib.road_edge import RoadEdge
 from openpilot.selfdrive.controls.lib.desire_lib.side_state import SideState
 from openpilot.selfdrive.controls.lib.desire_lib.maneuver_classifier import classify_maneuver_type
+from openpilot.selfdrive.controls.lib.desire_lib.lane_guard import LaneMarks
 from openpilot.selfdrive.controls.lib.desire_lib.lever import LEVER_REQUEST_WAIT_S, LaneCrossing, LeverForcedTurn, LeverRequestWait, lever_maneuver
 
 # Without a model-detected crossing, a lever press this early in laneChangeFinishing is still the driver
 # re-lighting the lamp of the change that just crossed, not a request for the next one.
 STALK_QUEUE_GUARD_S = 0.3
+TURN_ENDING_SHARE, TURN_ENDING_S = 0.6, 0.3
+TURN_LEFT_OVER, TURN_AHEAD = math.radians(30), 20  # rad that the model still wants to turn, point of its plan 3.9 s ahead
 # An accepted App action may wait for interlocks, but must not start unexpectedly much later.
 AUTO_APP_WAIT_S = 10.0
 
@@ -72,6 +75,7 @@ class DesireHelper:
     self.turn_desire_state = False
     self.desire_disable_count = 0
     self.turn_disable_count = 0
+    self.turn_ending_count = 0
 
     # per-side states
     self.left = SideState("left")
@@ -129,6 +133,8 @@ class DesireHelper:
     self.laneChangeNeedTorque = 0
     self.laneChangeBsd = 0
     self.laneLineCheck = 0
+    self.lane_marks = LaneMarks()
+    self.rear_guard_enabled = False
     self.laneChangeDelay = 0.0
     self.blinkerLatchedTurn = 0.0  # m/s, 0 = off
     self.laneChangeLeverWait = False
@@ -165,6 +171,7 @@ class DesireHelper:
       self.laneChangeNeedTorque = self.params.get_int("LaneChangeNeedTorque")
       self.laneChangeBsd = self.params.get_int("LaneChangeBsd")
       self.laneLineCheck = self.params.get_int("LaneLineCheck")
+      self.rear_guard_enabled = self.params.get_bool("LaneChangeRearGuard")
       self.laneChangeDelay = self.params.get_float("LaneChangeDelay") * 0.1
       self.blinkerLatchedTurn = self.params.get_int("BlinkerLatchedTurn") * CV.KPH_TO_MS
       self.near_radar_enabled = self.params.get_bool("LowSpeedRadarGuard")
@@ -177,7 +184,15 @@ class DesireHelper:
 
     self.turn_desire_state = (desire_state[1] + desire_state[2]) > 0.1
 
-    if maneuver_type == "turn" and abs(carstate.steeringAngleDeg) > 80 and orientation_rate_future < orientation_rate:
+    # In the middle of a turn both rates are about the same, so a single picture said "ending" and took the turn away for 10 s.
+    # Only a turn that clearly gets wider for a while is ending. Two seconds ahead every turn at a junction does, also with most of it still
+    # to come, so the plan has to be nearly through as well.
+    plan = modeldata.orientation.z
+    nearly = len(plan) <= TURN_AHEAD or not abs(plan[TURN_AHEAD]) >= TURN_LEFT_OVER
+    ending = (maneuver_type == "turn" and abs(carstate.steeringAngleDeg) > 80 and nearly and
+              orientation_rate_future < TURN_ENDING_SHARE * orientation_rate)
+    self.turn_ending_count = self.turn_ending_count + 1 if ending else 0
+    if self.turn_ending_count * DT_MDL >= TURN_ENDING_S - 1e-6:
       self.turn_disable_count = int(10.0 / DT_MDL)
     else:
       self.turn_disable_count = max(0, self.turn_disable_count - 1)
@@ -343,9 +358,24 @@ class DesireHelper:
         LaneChangeDirection.left, LaneChangeDirection.right):
       return False
     side = self.left if self.lane_change_direction == LaneChangeDirection.left else self.right
-    return bool(side.corner_clear is False or (car_fresh and side.bsd_detected_now) or
+    return bool(side.corner_clear is False or side.coming is not None or (car_fresh and side.bsd_detected_now) or
                 (radar_fresh and side.side_object_detected and side.object_detected_count > 0) or
                 (car_fresh and self.laneChangeBsd >= 0 and side.bsd_hold_counter))
+
+  def hold_reason(self):
+    """(why a lane change that is asked for waits, s until who comes from behind is here). Words for lane_change_hold.py, '' without one."""
+    if self.lane_change_state != LaneChangeState.preLaneChange or self.lane_change_direction not in (
+        LaneChangeDirection.left, LaneChangeDirection.right):
+      return '', 0.
+    side = self.left if self.lane_change_direction == LaneChangeDirection.left else self.right
+    if side.coming is not None:
+      return ('coming' if side.coming[0] > 0 else 'beside'), min(side.coming[0], 99.)
+    if side.line_blocked:
+      return side.line_blocked, 0.
+    if (side.lane_available or side.edge_available) and not side.lane_change_available_geom:
+      watch = self.lane_marks.left if side is self.left else self.lane_marks.right
+      return (watch.reason(time.monotonic()) or 'solid') if self.lane_marks.known else '', 0.
+    return '', 0.
 
   def _process_sides(self, carstate, modeldata, radarState):
     # geometry (좌/우)
@@ -385,7 +415,16 @@ class DesireHelper:
                                 bsd_hold_sec=2.0, radar_objects=radarState.leadsRight)
 
     # compute available (include BSD+object)
-    if self.laneLineCheck >= 1:
+    now = time.monotonic()
+    self.lane_marks.update(carstate, now)
+    if self.lane_change_state in (LaneChangeState.laneChangeStarting, LaneChangeState.laneChangeFinishing):
+      self.lane_marks.reset()  # the lines change sides
+    taiwan = self.laneLineCheck == 3 and self.lane_marks.known  # a car that tells no lines is judged as with 0
+    self.left.line_blocked = self.lane_marks.left.reason(now) if taiwan else ''
+    self.right.line_blocked = self.lane_marks.right.reason(now) if taiwan else ''
+    if taiwan:
+      left_line_ok, right_line_ok = not self.left.line_blocked, not self.right.line_blocked
+    elif self.laneLineCheck in (1, 2):
       left_line_ok = self.left.lane_line_info_mod in (0, 5)
       right_line_ok = self.right.lane_line_info_mod in (0, 5)
     else:
@@ -731,7 +770,7 @@ class DesireHelper:
               # - side.lane_change_available는 BSD+object 포함(요구사항)
               # - 하지만 BSD 중에도 torque override 허용해야 하므로, BSD 분기를 별도로 둠(원본 동작 유지)
               # LaneLineCheck=2: 실선에서도 토크 override 허용
-              solid_line_blocked = (self.laneLineCheck >= 2) and (not side.lane_change_available_geom) and \
+              solid_line_blocked = (self.laneLineCheck == 2) and (not side.lane_change_available_geom) and \
                                    (side.lane_available or side.edge_available)
               block_released = side.lane_change_available_released
               # A BSD/radar release must not start pure ATC unless ATC was armed at a last lane.
@@ -745,7 +784,8 @@ class DesireHelper:
                               (self.auto_signal_request_id != 0 and
                                getattr(carstate, "autoTurnSignalReadyRequestId", 0) == self.auto_signal_request_id))
               can_start = False
-              if start_gate and not lever_undecided and signal_ready and not side.bsd_detected_now and side.corner_clear is True and not side.road_edge_blocked:
+              held = side.bsd_detected_now or side.corner_clear is not True or side.road_edge_blocked or side.coming is not None or side.line_blocked
+              if start_gate and not lever_undecided and signal_ready and not held:
                 if solid_line_blocked:
                   if atc_line_release or (torque_applied and not (bsd_active and block_lanechange_bsd)):
                     can_start = True

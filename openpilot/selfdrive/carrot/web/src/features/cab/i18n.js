@@ -141,6 +141,15 @@ GPS 訊號中斷|No GPS signal|GPS 信号中断|GPS 신호 없음
 胎壓 psi|Tyres psi|胎压 psi|타이어 psi
 胎壓 bar|Tyres bar|胎压 bar|타이어 bar
 胎壓 kPa|Tyres kPa|胎压 kPa|타이어 kPa
+剩餘電量|Energy left|剩余电量|남은 전력량
+電池健康度|Battery health|电池健康度|배터리 건강도
+油箱|Fuel tank|油箱|연료
+小電瓶電量|12 V battery charge|小电瓶电量|12V 배터리 잔량
+胎溫 前|Tire temperature, front|胎温 前|타이어 온도 앞
+胎溫 後|Tire temperature, rear|胎温 后|타이어 온도 뒤
+總里程|Odometer|总里程|총 주행거리
+電量、胎溫和里程是上次發動時的數值|Charge, tire temperatures and odometer are from the last start|电量、胎温和里程是上次启动时的数值|전력량, 타이어 온도, 주행거리는 마지막 시동 시의 값입니다
+小電瓶電量偏低，外接顯示卡可能因電壓不足停用|The 12 V battery is low, the external graphics card may be switched off|小电瓶电量偏低，外接显卡可能因电压不足停用|12V 배터리가 부족해 외장 그래픽 카드가 꺼질 수 있습니다
 小電瓶|12 V battery|小电瓶|12V 배터리
 本次行程|This trip|本次行程|이번 주행
 上次行程|Last trip|上次行程|지난 주행
@@ -245,6 +254,36 @@ RSPA 錄製|RSPA recording|RSPA 录制|RSPA 녹화
 五|Fri|五|금
 六|Sat|六|토
 日|Sun|日|일
+接手|Takeovers|接管|직접 운전
+接手原因|Why you took over|接管原因|직접 운전한 이유
+請看後方和倒車影像|Look behind and at the rear camera|请看后方和倒车影像|후방과 후방 카메라를 확인하세요
+暗處是沒看到，不代表沒有東西|Dark means not seen, not free|暗处是没看到，不代表没有东西|어두운 곳은 보지 못한 곳이며 비어 있다는 뜻이 아닙니다
+剛才為什麼接手？|Why did you take over?|刚才为什么接管？|왜 직접 운전했나요?
+可以不理它|You can ignore this|可以不理会|무시해도 됩니다
+已記下|Noted|已记下|기록했습니다
+沒有記下，停車後可以補填|Not noted. You can fill it in while parked|没有记下，停车后可以补填|기록하지 못했습니다. 주차 후 입력할 수 있습니다
+沒有記下，請重試|Not noted. Try again|没有记下，请重试|기록하지 못했습니다. 다시 시도하세요
+壓線、偏離車道|Left its lane|压线、偏离车道|차로 이탈
+煞車太晚|Braked too late|刹车太晚|늦은 제동
+轉彎不對|Wrong turn|转弯不对|잘못된 회전
+其他|Something else|其他|기타
+不是問題|Nothing wrong|不是问题|문제 없음
+還沒填|Not filled in|还没填|미입력
+更改|Change|更改|변경
+看影片|Watch|看视频|영상 보기
+你踩了煞車|You braked|你踩了刹车|브레이크를 밟음
+你轉了方向盤|You turned the wheel|你转了方向盘|핸들을 돌림
+輔助自己結束|The assistance ended|辅助自行结束|보조가 종료됨
+停車後可以補填|You can fill this in while parked|停车后可以补填|주차 후 입력할 수 있습니다
+不填也可以。只存在車機和行車紀錄|Filling this in is optional. It stays on the device and in the drive log|不填也可以。只保存在车机和行车记录|입력하지 않아도 됩니다. 장치와 주행 로그에만 저장됩니다
+還沒有接手紀錄|No takeovers yet|还没有接管记录|아직 기록이 없습니다
+傳送這些片段|Send these minutes|发送这些片段|이 구간 전송
+每筆傳一分鐘的影片和紀錄，內容含位置。會傳到網頁設定裡的上傳伺服器|One minute of video and log for each, including the place. It goes to the upload server in the web settings|每条发送一分钟的视频和记录，内容含位置。会发送到网页设置里的上传服务器|항목마다 위치가 포함된 1분 영상과 로그를 보냅니다. 웹 설정의 업로드 서버로 전송됩니다
+傳送|Send|发送|전송
+再按一次傳送|Press again to send|再按一次发送|한 번 더 누르면 전송
+已開始傳送，進度在「行程回放」|Sending. The progress is under Replay|已开始发送，进度在“行程回放”|전송을 시작했습니다. 진행 상황은 주행 재생에서 볼 수 있습니다
+沒有開始傳送，請確認網路|Not started. Check the network|没有开始发送，请确认网络|전송하지 못했습니다. 네트워크를 확인하세요
+這個裝置無法播放這段影片|This device cannot play the video|这个设备无法播放这段视频|이 기기에서 영상을 재생할 수 없습니다
 片段|Clips|片段|클립
 行程回放|Replays|行程回放|주행 다시보기
 停車位置|Parked at|停车位置|주차 위치

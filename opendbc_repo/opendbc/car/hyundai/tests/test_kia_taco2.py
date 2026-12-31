@@ -37,7 +37,7 @@ def test_registered_platform(model):
     low = kia_taco2.profile(cp, 10.999)
     high = kia_taco2.profile(cp, 11.)
     if cp.flags & HyundaiFlags.CANFD:
-      assert low == (330, 2, 10) and high == (330, 2, 3)
+      assert low == (330, 3, 10) and high == (330, 2, 3)
       assert [kia_taco2.profile(cp, v).maximum for v in (0., 7., 8., 9., 10.)] == [384, 384, 370, 357, 343]
     else:
       assert low == high
@@ -79,7 +79,8 @@ def test_canfd_scale_slew_and_ceiling(monkeypatch, model, sign, reserve):
     assert ((int.from_bytes(data, 'little') >> 41) & 0x7ff) - 1024 == out.torqueOutputCan
     return sign * out.torqueOutputCan
 
-  assert [command() for _ in range(100)] == [min(192, 2*i) for i in range(1, 101)]
+  # Panda allows 4 per frame at 25 km/h, once the wheel was left alone for 20 frames
+  assert [command() for _ in range(100)] == [min(192, 2*i if i < 20 else 38 + 4*(i - 19)) for i in range(1, 101)]
   settings['SteerSpeedBands'] = 0  # no live switch
   cs.out.vEgoRaw = 11.
   assert [command() for _ in range(10)] == [max(165, 192-3*i) for i in range(1, 11)]
@@ -93,6 +94,66 @@ def test_canfd_scale_slew_and_ceiling(monkeypatch, model, sign, reserve):
 
 
 @pytest.mark.parametrize('model', [CAR.KIA_EV6, CAR.KIA_SORENTO_2024])
+def test_reserve_does_not_make_the_speed_bands_weaker(monkeypatch, model):
+  def trace(reserve):
+    ctrl, cs, cc, _ = camera(monkeypatch, model, reserve)
+    cs.out.vEgoRaw = 7.
+    result = []
+    for demand in [.9] * 200 + [-.5] * 100:
+      cc.actuators.torque = demand
+      result.append(step(ctrl, cs, cc)[0].torqueOutputCan)
+    return result
+  assert trace(True) == trace(False) and max(trace(True)) == round(.9 * 384)
+
+
+@pytest.mark.parametrize('model', [CAR.KIA_EV6, CAR.KIA_SORENTO_2024])
+def test_torque_starts_from_zero_after_panda_refused_it(monkeypatch, model):
+  ctrl, cs, cc, _ = camera(monkeypatch, model)
+  cc.actuators.torque = .5
+
+  def command():
+    return step(ctrl, cs, cc)[0].torqueOutputCan
+  cs.steer_refused_count = 0
+  before = [command() for _ in range(100)][-1]
+  ctrl.angle_limit_counter = 60
+  cs.steer_refused_count = 1
+  assert before > 100 and command() == 2 and ctrl.angle_limit_counter <= 1
+  for i in range(3):  # refusals of frames that were on their way
+    cs.steer_refused_count += 1
+    assert command() == 4 + 2 * i
+  assert [command() for _ in range(100)][-1] == before
+  cs.steer_refused_count += 1
+  assert command() == 2
+
+
+@pytest.mark.parametrize('flags,name,bus', [(HyundaiFlags.CAMERA_SCC, 'LFA', 0), (0, 'LKAS', 0)])
+def test_car_state_sees_a_refused_steering_frame(monkeypatch, flags, name, bus):
+  from types import SimpleNamespace as NS
+  from opendbc.can import CANPacker
+  from opendbc.car import Bus
+  from opendbc.car.hyundai import carstate, hyundaicanfd
+  from opendbc.car.hyundai.values import DBC
+  monkeypatch.setattr(hyundaicanfd, 'Params', lambda: NS(get_int=lambda key: int(bool(flags))))
+  cp = params(CAR.KIA_EV6, HyundaiFlags.CANFD_HDA2 | flags)
+  cp.safetyConfigs = [structs.CarParams.SafetyConfig()]
+  state = NS()
+  parser = carstate.CarState.get_can_parsers_canfd(state, cp)[Bus.loopback]
+  assert parser.bus == bus + 192
+  packer = CANPacker(DBC[CAR.KIA_EV6][Bus.pt])
+
+  def seen(now, torque, source):
+    address, data, _ = packer.make_can_msg(name, bus, {'TORQUE_REQUEST': torque, 'STEER_REQ': 1})
+    parser.update([(now, [(address, data, source)])])
+    return any(parser.vl_all[state.steer_refused_msg]['TORQUE_REQUEST'])
+  assert state.steer_refused_msg == name
+  assert seen(10_000_000, 120, bus + 192) and seen(20_000_000, -3, bus + 192)
+  assert not seen(30_000_000, 0, bus + 192)                             # nothing to restart
+  assert not seen(40_000_000, 120, bus) and not seen(50_000_000, 120, bus + 128)  # sent normally
+  parser.update([(9_000_000_000, [])])
+  assert parser.can_valid and not parser.bus_timeout                      # silence is the good case
+
+
+@pytest.mark.parametrize('model', [CAR.KIA_EV6, CAR.KIA_SORENTO_2024])
 def test_custom_cap_and_fault(monkeypatch, model):
   ctrl, cs, cc, settings = camera(monkeypatch, model, True)
   settings['CustomSteerMax'] = 160
@@ -100,7 +161,7 @@ def test_custom_cap_and_fault(monkeypatch, model):
   cs.out.canValid = False
   assert step(ctrl, cs, cc)[0].torqueOutputCan == 0
   cs.out.canValid = True
-  assert step(ctrl, cs, cc)[0].torqueOutputCan == 2
+  assert step(ctrl, cs, cc)[0].torqueOutputCan == 4  # the wheel stayed calm
   cs.out.steerFaultTemporary = True
   assert step(ctrl, cs, cc)[0].torqueOutputCan == 0
 

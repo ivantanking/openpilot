@@ -1,5 +1,6 @@
 // Simplified home: vehicle status, five sections and a dock. One column on phones, two on tablets, three on wide screens.
 import { resolveVehicleSkin } from "../cockpit/vehicle.js";
+import { STEERING, openRecommended, recommendedTitle } from "../tools/recommended.js";
 import { diagnosticText } from "../tools/diagnostics/messages.js";
 import { createGpuIconControl } from "../../shared/web/gpu_icon.js";
 import { consoleText as t } from "./console_text.js";
@@ -270,7 +271,9 @@ export function installConsole(page, { navigate, toggleTheme }) {
       const flowing = { 1: true, true: true, 0: false, false: false }[state.values.RainbowMode];
       const aside = { 1: true, true: true, 0: false, false: false }[state.values.GiveWayBeside];
       const suggest = { 1: true, true: true, 0: false, false: false }[state.values.SuggestLaneChange];
+      const surround = { 1: true, true: true, 0: false, false: false }[state.values.ShowSurroundings];
       return [card(h("h3", {}, t("gpuIcon")), control.element),
+        surround === undefined ? null : card(h("h3", {}, t("surround")), segments(t("surround"), [[true, t("on")], [false, t("off")]], surround, value => void saveSwitch("ShowSurroundings", value), state.busy), note(t("surroundHelp"))),
         suggest === undefined ? null : card(h("h3", {}, t("suggestLane")), segments(t("suggestLane"), [[true, t("on")], [false, t("off")]], suggest, value => void saveSwitch("SuggestLaneChange", value), state.busy), note(t("suggestLaneHelp"))),
         aside === undefined ? null : card(h("h3", {}, t("giveWay")), segments(t("giveWay"), [[true, t("on")], [false, t("off")]], aside, value => void saveSwitch("GiveWayBeside", value), state.busy), note(t("giveWayHelp"))),
         flowing === undefined ? null : card(h("h3", {}, t("rainbowPath")), segments(t("rainbowPath"), [[true, t("on")], [false, t("off")]], flowing, value => void saveRainbow(value), state.busy), note(t("rainbowPathHelp"))),
@@ -348,6 +351,8 @@ export function installConsole(page, { navigate, toggleTheme }) {
         value !== current && action(t("apply"), () => void saveSteering(name, value, String(value)), { primary: true, disabled: locked })));
     };
     return [h("h3", { class: "tc-group" }, t("steering")), note(t("steeringNext"), locked && !state.busy ? "warn" : undefined),
+      card(h("div", { class: "tc-row" }, h("span", {}, recommendedTitle(), h("small", {}, t("steerRecommended"))),
+        action(t("apply"), () => void openRecommended(STEERING).then(load.advanced), { primary: true, disabled: locked }))),
       ...steeringGroups(steering).map(([group, names]) => card(h("h3", {}, t("steer_" + group)), ...names.map(row),
         ...(group === "servo" ? [steering.blocked && steering.values.Ev6AngleServo > 0 && note(t("servoBlocked_" + steering.blocked), "warn"),
           h("div", { class: "tc-row" }, h("span", {}, t("learnStatus"), h("small", {}, steering.learning || t("learnNone")))),
@@ -590,7 +595,7 @@ export function installConsole(page, { navigate, toggleTheme }) {
   async function loadVehicle() {
     const version = generation, signal = controller?.signal;
     const [vehicle, profiles, params] = await Promise.all([quiet("/api/vehicle/summary", signal), quiet("/api/vehicle/settings", signal),
-      quiet("/api/params_bulk?names=CarName,CarSelected3,GitBranch,GitCommit,GitCommitDate,Version,DeviceType,MaxTimeOffroadMin,LanguageSetting,RoadEdgeLaneChange,SunnyLaneTurn,SunnyLaneTurnKph,RainbowMode,SuggestLaneChange,GiveWayBeside,DeviceSceneLight,SunnyVisionCurve,SunnyMapCurve", signal)]);
+      quiet("/api/params_bulk?names=CarName,CarSelected3,GitBranch,GitCommit,GitCommitDate,Version,DeviceType,MaxTimeOffroadMin,LanguageSetting,RoadEdgeLaneChange,SunnyLaneTurn,SunnyLaneTurnKph,RainbowMode,ShowSurroundings,SuggestLaneChange,GiveWayBeside,DeviceSceneLight,SunnyVisionCurve,SunnyMapCurve", signal)]);
     if (version !== generation) return;
     state.vehicle = vehicle;
     state.profiles = profiles;
