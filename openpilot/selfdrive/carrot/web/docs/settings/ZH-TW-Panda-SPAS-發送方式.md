@@ -13,16 +13,16 @@
 
 `CanfdBlinkerKickMode`
 
-預設需 ECU 確認且原廠停止傳送。本版韌體尚未支援搭載發送，選用後會停止輸出。
+標準：打燈時先請停車電腦暫停，結束後恢復。搭載發送（僅 Kia EV6）：不打斷停車電腦，緊跟在它的訊號後面送。下次行車啟動生效，請先在 P 檔測試。
 
 <!-- CARROT:AUTO:BEGIN CanfdBlinkerKickMode -->
-<!-- CARROT:AUTO:SOURCE facts="0655b0921375b7968eee6e2981afd08de24d8e1b7b58967c9204321a4c8f84af" semantic="dac64e8717b6beee77b6c2621e583d653bc767bff352e8bf95ce5888f2776341" review="needs_review" -->
+<!-- CARROT:AUTO:SOURCE facts="2e02fc5941e8cce23b6b9148a5f99da2183491c6b40355f0a48406af260ab894" semantic="322fb359be8324cfbc1b552d091dcde012df67513ac293424baba3b46993c6f5" review="needs_review" -->
 <!-- CARROT:SECTION:BEGIN OVERVIEW -->
 - **型別:** 選擇
-- **預設值:** 需 ECU 回應 (`0`)
-- **範圍:** 需 ECU 回應 (`0`) ~ 搭載發送（尚未支援） (`1`)
+- **預設值:** 標準 (`0`)
+- **範圍:** 標準 (`0`) ~ 搭載發送（EV6） (`1`)
 - **步長:** `1`
-- **選項:** `0` 需 ECU 回應, `1` 搭載發送（尚未支援）
+- **選項:** `0` 標準, `1` 搭載發送（EV6）
 - **選單:** 車輛與硬體 \> CANFD·HDA
 <!-- CARROT:SECTION:END OVERVIEW -->
 <!-- CARROT:AUTO:END CanfdBlinkerKickMode -->

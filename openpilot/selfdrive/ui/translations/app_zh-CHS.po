@@ -2370,3 +2370,35 @@ msgstr "雷达测到旁边的车非常靠近时，在自己车道内往另一侧
 #: openpilot/selfdrive/ui/onroad/scene_hud.py
 msgid "Sign"
 msgstr "限速牌"
+
+#: openpilot/system/ui/widgets/network.py
+msgid "Turn On Hotspot Automatically"
+msgstr "自动开启热点"
+
+#: openpilot/system/ui/widgets/network.py
+msgid "Starts the hotspot by itself once the SIM card is online. Wi-Fi is not used meanwhile."
+msgstr "SIM 卡联网后自动开启热点，开启时不会连接 Wi-Fi。"
+
+#: openpilot/selfdrive/ui/mici/layouts/settings/network/network_layout.py
+msgid "automatic hotspot"
+msgstr "自动开启热点"
+
+#: openpilot/selfdrive/ui/mici/layouts/settings/network/network_layout.py
+msgid "when SIM is online"
+msgstr "SIM 联网时"
+
+#: openpilot/selfdrive/selfdrived/events.py
+msgid "Speed Control Is Off"
+msgstr "定速未开启"
+
+#: openpilot/selfdrive/selfdrived/events.py
+msgid "Brake yourself for the vehicle ahead"
+msgstr "前方有车，请自行刹车"
+
+#: openpilot/selfdrive/selfdrived/events.py
+msgid "Driving Model Not Running"
+msgstr "驾驶模型没有启动"
+
+#: openpilot/selfdrive/selfdrived/events.py
+msgid "Update or restart while parked"
+msgstr "请停车后更新或重新启动"

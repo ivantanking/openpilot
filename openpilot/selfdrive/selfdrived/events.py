@@ -287,7 +287,16 @@ def below_steer_speed_alert(CP: car.CarParams, CS: car.CarState, sm: messaging.S
     Priority.LOW, VisualAlert.none, AudibleAlert.prompt, 0.4)
 
 
+MODEL_START_TIME = 90.  # s, more than a model on an eGPU needs to load
+
+
 def calibration_incomplete_alert(CP: car.CarParams, CS: car.CarState, sm: messaging.SubMaster, metric: bool, soft_disable_time: int, personality) -> Alert:
+  if sm.frame * DT_CTRL > MODEL_START_TIME and not sm.seen['modelV2']:
+    # Calibration works with the driving model: no speed and no waiting helps without it
+    return Alert(
+      tr("Driving Model Not Running"), tr("Update or restart while parked"),
+      AlertStatus.userPrompt, AlertSize.mid,
+      Priority.LOWEST, VisualAlert.none, AudibleAlert.none, .2)
   first_word = tr("Recalibrating") if sm['liveCalibration'].calStatus == log.LiveCalibrationData.Status.recalibrating else tr("Calibrating")
   return Alert(
     tr("{calibration_state}: {percent:.0f}%").format(calibration_state=first_word, percent=sm['liveCalibration'].calPerc),
@@ -1041,6 +1050,14 @@ EVENTS: dict[int, dict[str, Alert | AlertCallbackType]] = {
     ET.IMMEDIATE_DISABLE: ImmediateDisableAlert("CAN Controller Fault"),
     ET.NO_ENTRY: NoEntryAlert("CAN Controller Fault: Check Connections"),
     ET.PERMANENT: NormalPermanentAlert("CAN Controller Fault: Check Connections"),
+  },
+
+  # The steering still assists, but the speed control was switched off and the car closes in on the vehicle ahead
+  EventName.speedControlOff: {
+    ET.PERMANENT: Alert(
+      "Speed Control Is Off", "Brake yourself for the vehicle ahead",
+      AlertStatus.userPrompt, AlertSize.mid,
+      Priority.HIGH, VisualAlert.fcw, AudibleAlert.warningSoft, 3.),
   },
 
   EventName.steeringDisturbance: {

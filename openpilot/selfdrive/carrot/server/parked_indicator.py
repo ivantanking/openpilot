@@ -19,17 +19,23 @@ def unavailable_reason(params):
   if not data:
     return "controller_state_unavailable"
   from openpilot.cereal import car
-  from opendbc.car.hyundai.values import HyundaiFlags
+  from opendbc.car.hyundai.values import HyundaiFlags, HyundaiSafetyFlags
   with car.CarParams.from_bytes(data) as cp:
     if cp.passive or cp.dashcamOnly:
       return "passive"
     if cp.brand != "hyundai" or cp.flags & HyundaiFlags.ENABLE_BLINKERS:
       return "spas_test_unavailable"
     kick = bool(cp.flags & HyundaiFlags.CANFD_BLINKER_KICK)
+    if params.get_bool("CanfdBlinkerKick"):
+      mode = params.get_int("CanfdBlinkerKickMode")
+      if not kick and params.get_int("HyundaiCameraSCC") <= 0:
+        return "harness_required"
+      if mode not in (0, 1) or (mode == 1 and cp.carFingerprint != "KIA_EV6"):
+        return "send_mode_unsupported"
+      if kick and mode != any(c.safetyParam & HyundaiSafetyFlags.CANFD_SPAS_PIGGYBACK for c in cp.safetyConfigs):
+        return "restart_required"
     if kick != params.get_bool("CanfdBlinkerKick"):
       return "spas_not_active"
-    if kick and params.get_int("CanfdBlinkerKickMode") != 0:
-      return "spas_test_unavailable"
     if not cp.flags & HyundaiFlags.CANFD_SPAS_BLINKERS:
       return "spas_setting_off" if not params.get_bool("CanfdBlinkerControl") else "spas_not_active"
   return None
@@ -47,12 +53,16 @@ async def indicator_state(request):
   return web.json_response({"ok": True, **drive_state(time.monotonic())}, headers={"Cache-Control": "no-store"})
 
 
-async def parked_indicator(request):
+def require_own_page(request):
   origin = urlsplit(request.headers.get("Origin", ""))
   if origin.netloc != request.host or origin.scheme != request.scheme or request.headers.get("Sec-Fetch-Site") == "cross-site":
     raise web.HTTPForbidden()
   if request.content_type != "application/json":
     raise web.HTTPUnsupportedMediaType()
+
+
+async def parked_indicator(request):
+  require_own_page(request)
   side = request.match_info["side"]
   reason = unavailable_reason(request.app.get("params"))
   if reason:

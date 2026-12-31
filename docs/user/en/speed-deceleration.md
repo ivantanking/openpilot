@@ -11,9 +11,15 @@ With openpilot longitudinal control engaged, the planner combines the model acce
 
 Neither asks for more than 1.2 m/s² of braking or raises the set speed. Both pause while you press the gas or brake. The radius of a bend is an estimate, so be ready to slow down yourself.
 
-At standstill, a model or MPC stop request holds the stopping state. Once both release, a pressed brake, active soft hold or a standstill request from factory cruise still prevents departure. A vehicle using factory longitudinal control follows its own restart rules. The driver must watch each signal, crossing and lead vehicle.
+At standstill, a model or MPC stop request holds the stopping state. Once both release, a pressed brake, active soft hold or a standstill request from factory cruise still prevents departure. A vehicle using factory longitudinal control follows its own restart rules. The driver must watch each signal, crossing and lead vehicle. On Hyundai / Kia / Genesis with CAN-FD the brakes ease off with the plan over the last metres, as long as plan and car surely stop with room ahead. Otherwise braking builds up as before.
 
 [Related driving settings](cruise-gap.md)
+
+## When the accelerator switches the speed control off
+
+With **Disengage on Accelerator Pedal** on, a press of the accelerator ends the speed control until it is set again. With `AlwaysLateral` the steering goes on assisting, so the car can look as if it still controlled the speed: it only rolls and does not brake for the vehicle ahead. Switch the option off to let the speed control continue once the accelerator is released.
+
+While only the steering assists and the car closes in on a vehicle that radar and camera both see, the device reminds once with **Speed Control Is Off: Brake yourself for the vehicle ahead** (at most every 10 seconds), and the collision warning also works. Neither of them brakes. The driver always has to be ready to brake.
 
 ## FormosaPilot 1.0
 
