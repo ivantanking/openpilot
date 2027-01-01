@@ -96,6 +96,11 @@ def register_all(app: web.Application) -> None:
 
   from . import parking_guide
   parking_guide.register(app)
+
+  from . import park_steer
+  park_steer.register(app)
+  from . import remote_move
+  remote_move.register(app)
   egpu_model.register(app)
   screenrecord.register(app)
   tools.register(app)
