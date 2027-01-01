@@ -346,13 +346,6 @@ class Controls:
       new_desired_curvature += extra
       self.steering_influence += '+giveWay'
 
-    if not turn_in_allowed and self.turn_in.frame is not None:
-      self.turn_in.reset()
-
-    if self.give_way is not None and (extra := self.beside(CC, CS, model_v2)):
-      new_desired_curvature += extra
-      self.steering_influence += '+giveWay'
-
     # Both response changes stay upstream of the original physical limits.
     self.desired_curvature, curvature_limited = clip_curvature(CS.vEgo, sent_curvature, new_desired_curvature, lp.roll)
 
