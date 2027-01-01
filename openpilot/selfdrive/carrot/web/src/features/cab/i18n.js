@@ -86,6 +86,34 @@ GPS 訊號中斷|No GPS signal|GPS 信号中断|GPS 신호 없음
 橋 剩 |Bridge, left: |桥 剩 |다리 남은 거리 
 左側有空位|Room on the left|左侧有空位|왼쪽에 공간 있음
 右側有空位|Room on the right|右侧有空位|오른쪽에 공간 있음
+打開後，前車慢而旁邊有空位時，車子會自己打方向燈，約 3 秒後自己換車道。|With this on the car signals by itself when the vehicle ahead is slow and the lane beside is free, and changes lanes about 3 seconds later.|打开后，前车慢而旁边有空位时，车子会自己打转向灯，约 3 秒后自己变道。|켜면 앞차가 느리고 옆 차로가 비었을 때 차가 스스로 깜빡이를 켜고 약 3초 뒤 차로를 변경합니다.
+只在時速 60 公里以上、標線是白色虛線，而且鏡頭看到你注視前方時才會做。雷達可能漏看車輛，請隨時準備接手。踩煞車、轉方向盤或撥方向燈桿都會停止。|Only from 60 km/h, over a white dashed line, and while the camera sees you looking ahead. The radars can miss vehicles, so be ready to take over. The brake, the wheel or the lever stops it.|只在时速 60 公里以上、标线是白色虚线，而且摄像头看到你注视前方时才会做。雷达可能漏看车辆，请随时准备接手。踩刹车、转方向盘或拨转向灯杆都会停止。|시속 60km 이상, 흰색 점선, 운전자가 앞을 보고 있을 때만 작동합니다. 레이더가 차량을 놓칠 수 있으니 항상 개입할 준비를 하세요. 브레이크, 핸들, 레버로 멈춥니다.
+會同時打開「台灣標線規則」和「等後方來車」。要打開嗎？|It also switches on the lane line rules for Taiwan and waiting for vehicles from behind. Switch it on?|会同时打开“台湾标线规则”和“等后方来车”。要打开吗？|'대만 차선 규칙'과 '뒤에서 오는 차량 대기'도 함께 켜집니다. 켤까요?
+駕駛風格|Driving style|驾驶风格|주행 스타일
+慢活|Sloth|慢活|느긋하게
+適度|Chill|适度|여유롭게
+趕時間|Hurry|赶时间|서두르기
+原本設定|As before|原本设置|기존 설정
+車距約 2.0 秒，加速和緩，不建議換道|About 2.0 s behind, gentle acceleration, no lane suggestions|车距约 2.0 秒，加速和缓，不建议变道|차간 약 2.0초, 부드러운 가속, 차로 변경 제안 없음
+車距約 1.7 秒，加速和緩，前車明顯慢才建議換道|About 1.7 s behind, gentle acceleration, suggests a lane only behind a clearly slower vehicle|车距约 1.7 秒，加速和缓，前车明显慢才建议变道|차간 약 1.7초, 부드러운 가속, 앞차가 확실히 느릴 때만 제안
+車距約 1.45 秒|About 1.45 s behind|车距约 1.45 秒|차간 약 1.45초
+車距約 1.25 秒，加速較快，早一點建議換道|About 1.25 s behind, brisker acceleration, earlier lane suggestions|车距约 1.25 秒，加速较快，早一点建议变道|차간 약 1.25초, 빠른 가속, 차로 변경을 일찍 제안
+照原本的跟車設定。方向盤的車距鍵也能切換風格|Follows the settings as before. The gap button on the wheel changes the style too|照原本的跟车设置。方向盘的车距键也能切换风格|기존 차간 설정을 따릅니다. 핸들의 차간 버튼으로도 바꿀 수 있습니다
+目前的巡航不支援，請在「全部設定」把巡航速度規劃改成 1、2 或 3|Not with the present cruise. Set the cruise speed planner to 1, 2 or 3 in all settings|目前的巡航不支持，请在“全部设置”把巡航速度规划改成 1、2 或 3|현재 크루즈에서는 지원되지 않습니다. 전체 설정에서 크루즈 속도 계획을 1, 2, 3으로 바꾸세요
+自己換車道（測試中）|Changes lanes by itself (trial)|自己变道（测试中）|스스로 차로 변경 (시험)
+只建議，由你打方向燈|Only suggests, you signal|只建议，由你打转向灯|제안만 하며 깜빡이는 직접 켭니다
+會先打燈約 3 秒再換。踩煞車、轉方向盤或撥燈桿都會停止|Signals about 3 s first. The brake, the wheel or the lever stops it|会先打灯约 3 秒再换。踩刹车、转方向盘或拨灯杆都会停止|약 3초 먼저 깜빡인 뒤 변경합니다. 브레이크, 핸들, 레버로 멈춥니다
+目前只支援有後方角雷達的 EV6|Only for the EV6 with rear corner radars so far|目前只支持有后方角雷达的 EV6|현재 후측방 레이더가 있는 EV6만 지원합니다
+方向燈輸出還沒就緒，請先在「全部設定」打開|The indicator output is not ready, switch it on in all settings|转向灯输出还没就绪，请先在“全部设置”打开|방향지시등 출력이 준비되지 않았습니다. 전체 설정에서 켜세요
+方向燈按鈕亮多久|How long the indicator button holds|转向灯按钮亮多久|방향지시등 버튼 유지 시간
+閃 7 下|7 flashes|闪 7 下|7회 점멸
+換完車道才熄|Until the lane change is done|换完车道才灭|차로 변경이 끝날 때까지
+等到可以換才換，換完自動熄滅，最久 90 秒。再按一次關閉|Waits until the change is possible and turns off afterwards, 90 s at most. Press again to turn it off|等到可以换才换，换完自动熄灭，最久 90 秒。再按一次关闭|가능해질 때까지 기다렸다가 끝나면 꺼집니다. 최대 90초. 다시 누르면 꺼집니다
+閃 7 下後熄滅，換到一半會亮到換完|Off after 7 flashes, a change that has begun keeps it on|闪 7 下后熄灭，换到一半会亮到换完|7회 점멸 후 꺼지며, 변경 중에는 끝날 때까지 유지됩니다
+車子自己打燈，準備換車道|The car signals by itself and is about to change lanes|车子自己打灯，准备变道|차가 스스로 깜빡이를 켜고 차로 변경을 준비합니다
+等可以換車道，換完自動關閉|Waiting until it can change lanes, turns off afterwards|等可以变道，换完自动关闭|차로 변경이 가능해지기를 기다립니다. 끝나면 꺼집니다
+再按一次關閉，撥桿優先。|Press again to turn it off, the lever has priority.|再按一次关闭，拨杆优先。|다시 누르면 꺼지며 레버가 우선합니다.
+會自己換車道，撥方向燈桿可停止|Changes lanes by itself, the lever stops it|会自己变道，拨转向灯杆可停止|스스로 차로를 변경합니다. 레버로 멈춥니다
 確認後打左方向燈|Check, then signal left|确认后打左转向灯|확인 후 왼쪽 깜빡이
 確認後打右方向燈|Check, then signal right|确认后打右转向灯|확인 후 오른쪽 깜빡이
 右側有車|Vehicle on the right|右侧有车|오른쪽에 차량
@@ -178,8 +206,12 @@ GPS 訊號中斷|No GPS signal|GPS 信号中断|GPS 신호 없음
 用這台裝置的聲音唸出轉彎|This phone or box speaks the turns|用这台设备的声音念出转弯|이 기기의 음성으로 안내합니다
 這個 App 或瀏覽器沒有語音功能|This app or browser has no voices|这个 App 或浏览器没有语音功能|이 앱이나 브라우저는 음성을 지원하지 않습니다
 試聽|Listen|试听|듣기
-實況路面箭頭|Turn arrows on the road|实况路面箭头|도로 위 회전 화살표
-快到轉彎時畫在車道上，只是顯示|Drawn on the lane before a turn, display only|快到转弯时画在车道上，仅供显示|회전 전에 차로 위에 표시만 합니다
+實景導航|Live-view guidance|实景导航|실사 길안내
+在實況與駕駛視覺標出路名和轉彎方向，只是顯示|Marks the road and the direction of the next turn in the live and driving view, display only|在实况与驾驶视觉标出路名和转弯方向，仅供显示|라이브와 주행 화면에 도로 이름과 회전 방향을 표시만 합니다
+走最右側|Rightmost lane|走最右侧|맨 오른쪽 차로
+走最左側|Leftmost lane|走最左侧|맨 왼쪽 차로
+走右側車道|Right lanes|走右侧车道|오른쪽 차로
+走左側車道|Left lanes|走左侧车道|왼쪽 차로
 實況也顯示卡片|Cards on the live picture|实况也显示卡片|실시간 화면에도 카드 표시
 可同時觀看實況|Live picture on|可同时观看实况|동시 시청
 每多一台，車機負擔會增加|Every further screen is more work for the device|每多一台，车机负担会增加|화면이 늘수록 장치 부하가 커집니다
@@ -277,16 +309,22 @@ RSPA 錄製|RSPA recording|RSPA 录制|RSPA 녹화
 車子沒有回應|The car did not answer|车子没有回应|차량이 응답하지 않았습니다
 車子沒有恢復原狀，請熄火再發動|The car did not go back to normal, turn it off and on|车子没有恢复原状，请熄火再启动|차량이 원래 상태로 돌아가지 않았습니다. 시동을 껐다 켜세요
 方向機回報故障，請熄火再發動|The steering reports a fault, turn the car off and on|转向机报告故障，请熄火再启动|조향 장치 고장입니다. 시동을 껐다 켜세요
-車子有回應，也恢復原狀了|The car answered and went back to normal|车子有回应，也恢复原状了|차량이 응답했고 원래 상태로 돌아갔습니다
+停車電腦可以暫停，也恢復了|The parking computer went quiet and came back|停车电脑可以暂停，也恢复了|주차 컴퓨터가 멈췄다가 돌아왔습니다
+請等 20 秒再測一次|Wait 20 seconds before the next test|请等 20 秒再测一次|20초 뒤에 다시 시험하세요
+停車電腦拒絕暫停|The parking computer refuses to be quiet|停车电脑拒绝暂停|주차 컴퓨터가 거부했습니다
+停車電腦答應了，但還在送訊號|The parking computer agreed but goes on sending|停车电脑答应了，但还在发信号|주차 컴퓨터가 수락했지만 계속 신호를 보냅니다
+停車電腦沒有回答|The parking computer did not answer|停车电脑没有回答|주차 컴퓨터가 대답하지 않았습니다
+停車電腦沒有恢復，請熄火再發動|The parking computer did not come back, turn the car off and on|停车电脑没有恢复，请熄火再启动|주차 컴퓨터가 돌아오지 않았습니다. 시동을 껐다 켜세요
+回答|Answer|回答|대답
 方向機|Steering|转向机|조향
 煞車|Brakes|刹车|브레이크
 煞車保持|Brake hold|刹车保持|브레이크 유지
-坐在車上、P 檔、繫安全帶、關好車門。約 1 秒，車子不會動，也不會換檔|Sit in the car, in P, belt on, doors closed. About 1 second, the car neither moves nor shifts|坐在车上、P 挡、系安全带、关好车门。约 1 秒，车子不会动，也不会换挡|차에 앉아 P단, 안전벨트 착용, 문 닫음. 약 1초이며 차는 움직이거나 변속하지 않습니다
+坐在車上、P 檔、繫安全帶、關好車門。約 10 秒，請停車電腦暫停一下再恢復，車子不會動|Sit in the car, in P, belt on, doors closed. About 10 seconds, the parking computer is asked to pause for a moment, the car does not move|坐在车上、P 挡、系安全带、关好车门。约 10 秒，请停车电脑暂停一下再恢复，车子不会动|차에 앉아 P단, 안전벨트 착용, 문 닫음. 약 10초이며 주차 컴퓨터를 잠시 멈췄다 되돌립니다. 차는 움직이지 않습니다
 只有一部分回應|Only some answered|只有一部分回应|일부만 응답했습니다
 測試中|Testing|测试中|시험 중
 有回應|Answered|有回应|응답
 沒有回應|No answer|没有回应|응답 없음
-測試停車控制權|Test control for parking|测试停车控制权|주차 제어권 시험
+測試停車電腦能否暫停|Test whether the parking computer can pause|测试停车电脑能否暂停|주차 컴퓨터 일시정지 시험
 往左 20 度|20 degrees to the left|往左 20 度|왼쪽으로 20도
 往右 20 度|20 degrees to the right|往右 20 度|오른쪽으로 20도
 轉回原位|Back to where it was|转回原位|원래 위치로
@@ -470,7 +508,6 @@ RSPA 錄製|RSPA recording|RSPA 录制|RSPA 녹화
 車輛名稱|Vehicle name|车辆名称|차량 이름
 ◀ 左轉燈|◀ Left|◀ 左转灯|◀ 왼쪽
 右轉燈 ▶|Right ▶|右转灯 ▶|오른쪽 ▶
-每按一次閃 7 下，變道中會亮到變道完成。再按一次關閉，撥桿優先。|Seven flashes per press, during a lane change until it is done. Press again to stop. The lever has priority.|每按一次闪 7 下，变道中会亮到变道完成。再按一次关闭，拨杆优先。|누를 때마다 7회 점멸, 차로 변경 중에는 완료될 때까지 켜집니다. 다시 누르면 꺼지며 레버가 우선합니다.
 按下去等同撥方向燈，可能會開始變道，請先看清楚旁邊。|A press counts like the lever and can start a lane change. Check beside you first.|按下去等同拨转向灯，可能会开始变道，请先看清旁边。|레버와 같아 차로 변경이 시작될 수 있습니다. 먼저 주변을 확인하세요.
 閃爍中|Flashing|闪烁中|점멸 중
 變道中，完成後自動關閉|Changing lanes, turns off when done|变道中，完成后自动关闭|차로 변경 중, 완료되면 꺼집니다

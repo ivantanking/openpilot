@@ -35,7 +35,10 @@ from openpilot.selfdrive.car.tesla_turn_signals import TeslaTurnSignals
 from openpilot.selfdrive.car.voice_indicator import NativeVoiceIndicator, native_indicator
 from openpilot.selfdrive.car.tesla_lane_signals import TeslaLaneSignals
 from openpilot.selfdrive.car.hyundai_spas import SpasSignals
-from openpilot.selfdrive.car.park_hold import ParkHold
+from openpilot.selfdrive.car.cluster_icon_test import ClusterIconTest
+from openpilot.selfdrive.car.cluster_turn import ClusterTurn
+from openpilot.selfdrive.car.park_probe import ParkProbe
+from openpilot.selfdrive.car.park_move import ParkMove
 from openpilot.selfdrive.car.park_steer import ParkSteer
 from openpilot.selfdrive.car import kia_cluster_scene
 from openpilot.selfdrive.controls.lib.lateral_readiness import LateralStartupGate
@@ -158,11 +161,12 @@ class Car:
     self.cluster_corners = getattr(self.CI.CC, 'cluster_corners', None)
     self.cluster_corner_sock = None
     self.scene_sock = None
-    self.scene_event = self.scene_tracks = None
+    self.scene_event = self.scene_tracks = self.scene_memory = None
     self.auto_corners = ()
     self.rear_zones = kia_cluster_scene.RearZones() if kia_cluster_scene.has_rear_zones(self.CP) else None
     if kia_cluster_scene.enabled(self.CP, self.params):
       self.scene_sock = messaging.sub_sock('drivingSceneObjects', conflate=True)
+      self.scene_memory = kia_cluster_scene.SceneMemory()
       if self.params.get_int("EnableCornerRadar") == 0:
         try:
           self.auto_corners = tuple(kia_cluster_scene.auto_receivers(self.CP, self.CI.CC.CAN))
@@ -204,7 +208,8 @@ class Car:
     stock_signal = native_indicator(self.CP)
     self.native_voice_indicator = NativeVoiceIndicator(stock_signal) if stock_signal else None
     self.spas_signals = SpasSignals(self.CP, self.params)
-    self.park_steer, self.park_hold = ParkSteer(self.CP), ParkHold(self.CP)
+    self.park_steer, self.park_hold, self.park_move = ParkSteer(self.CP), ParkProbe(self.CP, self.params), ParkMove(self.CP, self.params)
+    self.icon_test, self.cluster_turn = ClusterIconTest(self.CP), ClusterTurn(self.CP)
     self.spas_signal_status = None
     self.spas_signal_log_at = 0.
     self.nav_showing_prev = ""
@@ -308,6 +313,7 @@ class Car:
     self.spas_signals.observe(can_list, time.monotonic())
     self.park_steer.observe(can_list, time.monotonic())
     self.park_hold.observe(can_list, time.monotonic())
+    self.park_move.observe(can_list, time.monotonic())
     # Our own nav/phone lamp must not reach carState consumers (no lane change/desire from it);
     # the driver stalk side and hazards pass. Raw phase stays in turnLampState for feedback.
     self.spas_signals.mask_car_state(CS, time.monotonic())
@@ -480,9 +486,10 @@ class Car:
       spas_sends = self.spas_signals.update(CS, self.sm, time.monotonic(), self.initialized_prev, self.CI.CC.frame)
       lamp = bool(spas_sends) or self.spas_signals.session.state != 'idle' or CS.leftBlinker or CS.rightBlinker
       # One of them at a time, they use the same messages
-      steering, holding = self.park_steer.phase is not None, self.park_hold.phase is not None
-      spas_sends = [*spas_sends, *self.park_steer.update(CS, self.sm, lamp or holding, time.monotonic()),
-                    *self.park_hold.update(CS, self.sm, lamp or steering, time.monotonic())]
+      steering, holding, moving = (p.phase is not None for p in (self.park_steer, self.park_hold, self.park_move))
+      spas_sends = [*spas_sends, *self.park_steer.update(CS, self.sm, lamp or holding or moving, time.monotonic()),
+                    *self.park_hold.update(CS, self.sm, lamp or steering or moving, time.monotonic()),
+                    *self.park_move.update(CS, self.sm, lamp or steering or holding, time.monotonic())]
       if spas_sends:
         self.pm.send('sendcan', can_list_to_can_capnp(spas_sends, msgtype='sendcan', valid=CS.canValid))
       CC = CC.as_builder()
@@ -518,6 +525,11 @@ class Car:
         CC.cruiseControl.resume = CC.cruiseControl.override = False
         CC.cruiseControl.cancel = CS.cruiseState.enabled
         CC = CC.as_reader()
+      if self.spas_signals.enabled and self.park_move.phase is not None and CC.latActive:
+        # The parking messages have the wheel, AlwaysLateral must not take it in D
+        CC = CC.as_builder()
+        CC.latActive = False
+        CC = CC.as_reader()
       # Independently confirm startup once at the final application boundary.
       # Later input failures do not rearm this process-lifetime latch.
       lateral_ready = self.lateral_startup.update(self.sm, CS, 'carControl')
@@ -544,13 +556,15 @@ class Car:
           scene = messaging.recv_one_or_none(self.scene_sock)
           if scene is not None:
             self.scene_event = scene
-          self.CI.CS.cluster_scene_slots = (kia_cluster_scene.scene_slots(
-            self.scene_event, self.scene_tracks, model_v2, radar_state, now_nanos,
-            None if REPLAY else time.clock_gettime_ns(getattr(time, 'CLOCK_BOOTTIME', time.CLOCK_MONOTONIC)),
+          boot_nanos = None if REPLAY else time.clock_gettime_ns(getattr(time, 'CLOCK_BOOTTIME', time.CLOCK_MONOTONIC))
+          self.CI.CS.cluster_scene_slots = (self.scene_memory.steady.update(kia_cluster_scene.scene_slots(
+            self.scene_event, self.scene_tracks, model_v2, radar_state, now_nanos, boot_nanos,
+            remembered=self.scene_memory.update(self.scene_event, CS, now_nanos, boot_nanos),
             adrv_only=not (self.CP.flags & HyundaiFlags.CAMERA_SCC), receivers=self.auto_corners,
             side_icon_spacing=kia_hda2_rear_objects(self.CP),
             rear_zones=self.rear_zones.update(self.CI.CS.cp_bsm, now_nanos) if self.rear_zones is not None else (),
-          ) if CS.canValid and not CS.canTimeout else {})
+          ), now_nanos) if CS.canValid and not CS.canTimeout else {})
+      self.icon_test.update(self.CI.CS, CS, CC.enabled or CC.latActive or CC.longActive, time.monotonic())
       native_cancelled = CS.cruiseCancelState and (CC.leftBlinker or CC.rightBlinker or CC.assistantLaneSignalId)
       if native_cancelled or (CC.assistantLaneSignalId and not (CC.latActive and model_v2 is not None and
           model_v2.meta.assistantLaneSignalRoute == 'native' and model_v2.meta.assistantLaneSignalId == CC.assistantLaneSignalId and
@@ -567,6 +581,7 @@ class Car:
         self.sorento_nav.update(0)
         self.CI.CS.cluster_road_limit_kph = sorento_road_limit_kph(self.sorento_nav, now_nanos)
       self.last_actuators_output, can_sends = self.CI.apply(CC, now_nanos, model_v2, radar_state)
+      can_sends.extend(self.cluster_turn.update(self.sm, CS.vEgo, time.monotonic()))
       if self.tesla_signals.configured:
         fresh = all(self.sm.seen[s] and self.sm.alive[s] and self.sm.valid[s] and
                     0 <= time.monotonic() - self.sm.recv_time[s] <= 0.2 for s in ('carControl', 'modelV2'))

@@ -99,6 +99,12 @@ def register_all(app: web.Application) -> None:
 
   from . import park_steer
   park_steer.register(app)
+
+  from . import driving_style
+  driving_style.register(app)
+
+  from . import cluster_icons
+  cluster_icons.register(app)
   from . import remote_move
   remote_move.register(app)
   egpu_model.register(app)

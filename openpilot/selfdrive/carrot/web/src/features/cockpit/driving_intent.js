@@ -100,12 +100,27 @@ export function createDrivingIntent(fetchStatus, now = () => performance.now()) 
     const age = lights ? now() - lights.at : Infinity, row = lights?.data?.parkingZones;
     return age >= 0 && age < 800 && Array.isArray(row) && row.length === 6 && row.every(v => Number.isInteger(v) && v >= 0 && v <= 3) ? row : null;
   }
+  /** What is very close around our car: {zones: six levels, null where nothing is shown, or null, sides: [left, right]}. Null when the answer is late. */
+  function near() {
+    const age = lights ? now() - lights.at : Infinity, value = lights?.data?.nearCar;
+    if (!(age >= 0 && age < 800) || !Array.isArray(value) || value.length !== 2 || !Array.isArray(value[1]) || value[1].length !== 2) return null;
+    const zones = Array.isArray(value[0]) && value[0].length === 6 && value[0].every(v => v === null || Number.isInteger(v) && v >= 0 && v <= 3) ? value[0] : null;
+    return {zones, sides: value[1].map(v => v === true)};
+  }
+  /** Painted lines that the camera saw: [guide, colour, from, to, to the right of the guide], moved on with our speed. */
+  function paint() {
+    const age = lights ? now() - lights.at : Infinity, rows = lights?.data?.roadPaint;
+    if (!(age >= 0 && age < 1500) || !Array.isArray(rows)) return [];
+    const driven = Number.isFinite(lights.data.speedKph) ? lights.data.speedKph / 3.6 * age / 1000 : 0;
+    return rows.slice(0, 48).filter(r => Array.isArray(r) && r.length === 5 && r.every(Number.isFinite) && Number.isInteger(r[0]) && r[0] >= 0 && r[0] < 6 && [0, 1, 2].includes(r[1]))
+      .map(([guide, color, from, to, aside]) => [guide, color, from - driven, to - driven, aside]);
+  }
   /** The steps into a parking space, null when the answer is late. */
   function guide() {
     const age = lights ? now() - lights.at : Infinity;
     return age >= 0 && age < 1200 ? lights.data.parkingGuide ?? null : null;
   }
-  return {update, read, clear, rainbow, signals, spaces, facts, reversing, zones, guide};
+  return {update, read, clear, rainbow, signals, spaces, facts, reversing, zones, near, guide, paint};
 }
 
 export function intentText(data, showSignals=true) {
