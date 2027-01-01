@@ -125,6 +125,18 @@ def _steering(params):
     return [round(cp.steerRatio, 2), round(cp.wheelbase, 3)] if 5 < cp.steerRatio < 30 and 1.5 < cp.wheelbase < 5 else None
 
 
+def _parking_sensors(params):
+  """Reads the car's own parking sensors, False for cars that do not tell them this way and None while the car is not known."""
+  from openpilot.cereal import car
+  from openpilot.selfdrive.ui.parking_sensors import ParkingSensors, sensor_bus
+  raw = params.get('CarParams')
+  if not raw:
+    return None
+  with car.CarParams.from_bytes(raw) as cp:
+    bus = sensor_bus(cp)
+  return False if bus is None else ParkingSensors(bus)
+
+
 def _suggestion(state, sm, now, translations):
   """The free place beside us as on the device's own screen, with its words."""
   from openpilot.selfdrive.ui.driving_intent import turn_near
@@ -165,6 +177,7 @@ def _scene_status(state):
   from openpilot.selfdrive.ui.onroad.scene_parked import ParkingLot, merged
   from openpilot.selfdrive.ui.onroad.scene_parking import ParkingSpaces
   from openpilot.selfdrive.ui.onroad.scene_radar_classes import RadarClasses
+  from openpilot.selfdrive.ui.parking_guide import Car as GuidedCar, ParkingGuide
   from openpilot.selfdrive.ui.scc_lead_monitor import SccLeadMonitor
   from openpilot.selfdrive.ui.side_handover import SideHandover, gather
   from openpilot.selfdrive.ui.map_facts import MapFacts, edges
@@ -232,6 +245,8 @@ def _scene_status(state):
       state['rear_sensed'] = _rear_sensed(params)
     if state.get('steering') is None:
       state['steering'] = _steering(params)
+    if state.get('parking_sensors') is None:
+      state['parking_sensors'] = _parking_sensors(params)
   display['rainbow'] = state['rainbow'] and fresh(sm, 'carControl', .5, now) and sm['carControl'].latActive
   display['suggestion'] = _suggestion(state, sm, now, translations)
   display['takeover'] = asked(now)
@@ -278,15 +293,24 @@ def _scene_status(state):
     beside = handover.update(seen, car.vEgo, (car.leftBlindspot, car.rightBlindspot), now, front_corners=handover.front_corners(tracks, now))
     display['radarSceneObjects'] = [*display['radarSceneObjects'],
                                     *((kind, d + RADAR_TO_CAMERA, y, None, f'handover:{number}', 400, v) for kind, d, y, number, v, _ in beside)]
-  display['parkingSpaces'], display['parkingSeen'] = [], None
+  display['parkingSpaces'], display['parkingSeen'], display['parkingZones'], display['parkingGuide'] = [], None, None, None
+  lot, guide = {}, state.get('parking_guide')
+  if guide is None:
+    guide = state['parking_guide'] = ParkingGuide()
+  if guide.car is None and state.get('steering'):
+    guide.car = GuidedCar(*state['steering'])
   display['steering'] = state.get('steering')
   if car is not None:
     speed = -car.vEgo if car.gearShifter == 'reverse' else car.vEgo
     turn = turn_rate(speed, car.steeringAngleDeg)
     screen = state.setdefault('parking_spaces', ParkingSpaces())
     found = screen.update(now, speed, turn)
+    if guide.phase and state.get('parking_sensors'):
+      display['parkingZones'] = state['parking_sensors'].read(now)
     if speed < 0 or car.gearShifter in ('reverse', 'park'):  # what the cameras have seen of the ground, for the view while reversing
       display['parkingSeen'] = screen.seen
+      if state.get('parking_sensors') and not guide.phase:
+        display['parkingZones'] = state['parking_sensors'].read(now)
     vehicles = [(row[0], row[1], row[2], row[3]) for row in (*display['sceneObjects'], *display['radarSceneObjects']) if row[0] != 'person']
     vehicles += [('car', d + RADAR_TO_CAMERA, y, None) for d, y, *_ in display['corners']] + (
       [('car', lead.dRel + RADAR_TO_CAMERA, -lead.yRel, None) for lead in (radar.leadOne, radar.leadTwo)
@@ -296,6 +320,13 @@ def _scene_status(state):
     # [number, corners from the camera, 0 marked, 1 taken, 2 the nearest free one, 3 free, kind and angle of the vehicle that stands in it]
     display['parkingSpaces'] = [[number, [[round(x, 2), round(y, 2)] for x, y in row.corners], row.state,
                                  [row.vehicle[0], round(row.vehicle[3], 3)] if row.vehicle else None] for number, row in lot.items()]
+    if car.gearShifter == 'drive' and speed < 12 / 3.6 and not guide.phase:
+      guide.offer(lot)
+    elif not guide.phase:
+      guide.offers, guide.reason = [], None
+  state['parking_rows'] = lot
+  guide.update(now, speed if car is not None else 0., car.steeringAngleDeg if car is not None else None, str(car.gearShifter) if car is not None else '', lot)
+  display['parkingGuide'] = guide.shared(display['parkingZones'])
   return display
 
 

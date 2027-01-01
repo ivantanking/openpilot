@@ -17,7 +17,8 @@ import {paintedVehicle} from '../features/cockpit/vehicle_paint.js';
 import {drivingSurface,paintOptions} from '../features/cockpit/showroom.js';
 import {installWidePages} from '../features/cockpit/wide_pages.js';
 import {brakeDemand,createBrakeStripes,createOverhead,createViewTurn} from '../features/cockpit/overhead.js';
-import {createReverseView,plainSpaces,reverseWay} from '../features/cockpit/reverse_view.js';
+import {createParkingGuide} from '../features/cockpit/parking_guide.js';
+import {createReverseView,plainSpaces,reverseWay,sensorWords} from '../features/cockpit/reverse_view.js';
 import {createBesideZones,createSlotView} from '../features/cockpit/lane_slot.js';
 import {laneSign,readSurroundings,steadyCodes} from '../features/cockpit/surroundings.js';
 import {pathLateral} from '../features/drive/contents/vision/hud/road_scene_style.js';
@@ -570,9 +571,15 @@ $('zoomIn').onclick=()=>map.zoomBy(1.35);$('zoomOut').onclick=()=>map.zoomBy(1/1
 let iconShown='';
 const LAMP_NAMES={red:'紅燈',yellow:'黃燈',green:'綠燈'};
 function icon(kind){if(kind===iconShown)return;iconShown=kind;$('turnIcon').innerHTML=`<path d="${ICONS[kind]||ICONS.straight}"/>`;}
+const parkingGuide=createParkingGuide($('parkingGuide'),{tr,toast,send:(action,space)=>post('/api/parking/guide',space===undefined?{action}:{action,space})});
+function showGuide(at){
+  const car=state.get('carState'),valid=car?.canValid&&!car.canTimeout&&at-state.stamp('carState')<500;
+  if(panel!=='scene'||!scene){parkingGuide.close();delete body.dataset.steps;return;}
+  body.dataset.steps=String(parkingGuide.update(intentFeed.guide(),valid?car:null,metric()));
+}
 function slow(at){
   const t=telemetry(state),speeds=compactInstruments(state,at),car=state.get('carState');
-  intentFeed.update(!document.hidden);intent=intentFeed.read();
+  intentFeed.update(!document.hidden);intent=intentFeed.read();showGuide(at);
   void refreshRoute(at);
   const light=intent?.light,shade=dayNight(at,{choice:prefs.get('appearance'),light,hour:new Date().getHours()}),status=link.status(at);
   night=shade.night;
@@ -717,15 +724,18 @@ function frame(at){
     const w=Math.round(box.width*ratio),h=Math.round(box.height*ratio);
     const view={bottomFraction:layout.mode==='tall'?.24:.17,roadOverview:true,...sceneTurn(car,at,tunnel),distance:10.5,...(points.length?{rearPoints:points}:{})};
     preview.tunnel=tunnel;preview.facts=swing?null:intentFeed.facts();preview.stripes=stripes;preview.laneCodes=steadyCodes(laneCodes(car,model,at),around?.marks);preview.around=swing?null:around;preview.compactLanes=deviceType!=='tizi';preview.slot=slot;preview.zones=zones;
+    const asked=parkingGuide.spaceOffered();if(asked!==null)preview.spaces=preview.spaces.map(s=>s.id===asked?{...s,state:'nearest'}:s.state==='nearest'?{...s,state:'free'}:s);
     // Backing up: more room behind our car, seen from higher up, with the ground the cameras saw before
     const backing=reverseView.update(car?.canValid&&!car.canTimeout&&at-state.stamp('carState')<500?car:null,Math.min(.2,Math.max(0,(at-backedAt)/1000)),{reduced:calm?.matches===true});backedAt=at;
+    const sensed=backing>0?intentFeed.zones():null,nearest=sensorWords(sensed);
     if(backing>0){
       const {seen,steering}=intentFeed.reversing();
       view.pitch+=8*backing;view.distance-=3.5*backing;view.rearPoints=[...points,{x:-5*backing,y:0,rearRadar:true}];preview.spaces=plainSpaces(preview.spaces);
-      preview.reverse={level:backing,seen,way:car?.gearShifter==='reverse'?reverseWay(car.steeringAngleDeg,steering,skin.scale?.[0]||1):[]};
+      preview.reverse={level:backing,seen,zones:sensed,way:car?.gearShifter==='reverse'?reverseWay(car.steeringAngleDeg,steering,skin.scale?.[0]||1):[]};
       if(backing>.5)Object.assign(preview,{model:null,displayPath:null,facts:null,slot:null}); // the way ahead does not matter now
     }
     $('reverseNote').hidden=!(backing>.5);$('scenePane').dataset.backing=String(backing>.5);
+    $('reverseNear').hidden=!nearest;if(nearest){write($('reverseNear'),nearest.where.map(tr).join(' · ')+'  '+tr(nearest.away));$('reverseNear').dataset.level=nearest.level;}
     // The first pictures take longer, the way of the view starts after them
     swing=sceneFrames<SCENE_READY||reverseView.shown?null:swingView(car,at);
     if(swing){
