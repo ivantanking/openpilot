@@ -74,6 +74,7 @@ class SpasSignals:
     # CanfdBlinkerKick path is enabled; web/worker lamps stay unmasked, nav/phone are masked.
     self.nav = NavSignalController()
     self.nav_failed = False
+    self.merge = None  # side to signal from an acceleration lane
     self.nav_test_pending = None
     self.nav_test_stamp = None
     self.nav_test_side = None
@@ -161,7 +162,7 @@ class SpasSignals:
         pass
 
   def _read_nav_params(self):
-    """Ev6NavSignal (default on) / Ev6PhoneSignal / Ev6NavSignalTest, kick path only."""
+    """Ev6NavSignal (default off) / Ev6PhoneSignal / Ev6NavSignalTest, kick path only."""
     try:
       self.nav.enabled = bool(self.params.get_bool(NAV_PARAM))
       self.nav.phone.value = parse_phone_value(self.params.get(PHONE_PARAM))
@@ -181,6 +182,15 @@ class SpasSignals:
         self.nav_test_pending = 'left' if test == 1 else 'right'
       else:
         self._nav_status(f'invalid test {test}: use 1 left, 2 right')
+
+  @staticmethod
+  def route_lane(sm, now):
+    """Side of the lane change that the route asks for and that is about to start or under way, else None."""
+    if 'modelV2' not in sm.valid or not sm.valid['modelV2'] or not sm.alive['modelV2'] or not 0 <= now-sm.recv_time['modelV2'] < .35:
+      return None
+    meta = sm['modelV2'].meta
+    side = str(meta.autoTurnSignal) if meta.autoTurnSignalLaneChange else ''
+    return side if side in ('left', 'right') else None
 
   @staticmethod
   def _can_errors(sm):
@@ -319,10 +329,11 @@ class SpasSignals:
       synthetic = False
       auto = tap is not None and self.web_indicator.auto
       self.until_changed = self.params.get_bool('SignalUntilChanged')
-      self.auto_allowed = self.params.get_bool('AutoLaneChange')
+      self.auto_allowed = self.params.get_bool('AutoLaneChange') or self.params.get_bool('NavLaneChange')
       if auto and (self.drive is not None or not self.auto_allowed or str(cs.gearShifter) != 'drive'):
         self.web_indicator.reply(tap[0], False, 'not_possible', mode='drive')  # it never ends or replaces what somebody pressed
         tap = None
+      self.merge = self.web_indicator.merging(now) if self.kick else None
       if self.kick and not self.nav_failed:
         self._read_nav_params()
         if self.nav_test_pending is not None:
@@ -445,6 +456,8 @@ class SpasSignals:
         taps = [e for e in taps if isinstance(e, dict) and fresh(e.get('time'), now, .4)]
         if taps:
           request, direction = taps[-1].get('id'), taps[-1].get('direction')
+      if record.get('indicator_origin') in ('lane', 'turn') and self.kick and not self.nav_failed and self.nav.owns_route(now):
+        request = direction = None  # the route is signalled right here, a second one would light up again after it
     source = 'worker' if request else None
     if self.kick and not self.nav_failed:
       try:
@@ -455,7 +468,7 @@ class SpasSignals:
           gear=str(cs.gearShifter), lat_active=bool(cc.latActive), op_enabled=bool(cc.enabled),
           can_valid=bool(cs.canValid), stalk_side=stalk or None,
           stalk_pressed=stalk_pressed or bool(stalk), stalk_fresh=stalk is not None,
-          can_errors=self._can_errors(sm))
+          can_errors=self._can_errors(sm), lane=self.route_lane(sm, now) or self.merge, v_ego=cs.vEgo)
         if self.drive is not None or self.test_request is not None:
           self.nav.phone.stop()  # web/test outrank phone; a press during them does not queue
           if nav_source == 'phone':
